@@ -68,7 +68,7 @@ fn packaged_bundle(app: &App) -> Option<PathBuf> {
     bundle.join("Launch.lua").is_file().then_some(bundle)
 }
 
-fn is_writable(dir: &Path) -> bool {
+pub(crate) fn is_writable(dir: &Path) -> bool {
     let probe = dir.join(".write-test");
     let writable = std::fs::write(&probe, b"").is_ok();
     let _ = std::fs::remove_file(probe);
@@ -217,7 +217,7 @@ fn mark_for_updates(manifest: &str) -> String {
 }
 
 /// `number` of the `<Version>` tag; PoB rewrites the manifest with attributes in any order.
-fn version_from_manifest(manifest: &str) -> Option<String> {
+pub(crate) fn version_from_manifest(manifest: &str) -> Option<String> {
     let tag_start = manifest.find("<Version ")?;
     let tag = &manifest[tag_start..tag_start + manifest[tag_start..].find('>')?];
     let value_start = tag.find("number=\"")? + "number=\"".len();
@@ -226,7 +226,7 @@ fn version_from_manifest(manifest: &str) -> Option<String> {
 }
 
 /// Compares dotted versions numerically ("2.10.0" > "2.9.3").
-fn is_newer(candidate: &str, current: &str) -> bool {
+pub(crate) fn is_newer(candidate: &str, current: &str) -> bool {
     let parse = |v: &str| v.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parse(candidate) > parse(current)
 }

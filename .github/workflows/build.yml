@@ -48,6 +48,10 @@ jobs:
       - run: cargo test --release
       - run: cargo build --release
 
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        run: choco install innosetup --no-progress -y
+
       - name: Package
         # One archive per game: PathOfBuildingResking (PoE1) and PathOfBuildingResking2 (PoE2).
         run: |
@@ -57,6 +61,13 @@ jobs:
             scripts/package.sh "$game" "dist/$game"
             if [[ "${{ runner.os }}" == "Windows" ]]; then
               (cd "dist/$game" && 7z a -tzip "../../$name.zip" .)
+              title="Path of Building Resking"; [[ "$game" == poe2 ]] && title="$title (PoE2)"
+              version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+              # MSYS would rewrite the /D switches as paths.
+              MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp \
+                "/DAppExe=$app" "/DAppTitle=$title" "/DGame=$game" "/DAppVersion=$version" \
+                "/DSourceDir=$(cygpath -w "$PWD/dist/$game")" "/DOutputDir=$(cygpath -w "$PWD")" \
+                "/DOutputName=$name-setup" "$(cygpath -w installer/windows.iss)"
             else
               tar -czf "$name.tar.gz" -C "dist/$game" .
             fi
@@ -68,6 +79,7 @@ jobs:
           path: |
             *.zip
             *.tar.gz
+            *-setup.exe
           if-no-files-found: error
 
   release:

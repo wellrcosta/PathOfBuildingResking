@@ -333,6 +333,16 @@ pub fn register(lua: &Lua) -> Result<()> {
     let g = lua.globals();
 
     g.set("GetHostVersion", lua.create_function(|_, ()| Ok(env!("CARGO_PKG_VERSION")))?)?;
+    g.set("GetAppUpdateAsset", lua.create_function(|_, tag: String| Ok(crate::selfupdate::asset_name(&tag)))?)?;
+    g.set("StartAppUpdate", lua.create_function(|_, url: String| Ok(crate::selfupdate::start(&url).err()))?)?;
+    g.set("GetAppUpdateStatus", lua.create_function(|_, ()| Ok(crate::selfupdate::status()))?)?;
+    g.set(
+        "RequestAppUpdateRelaunch",
+        lua.create_function(|_, ()| {
+            crate::selfupdate::request_relaunch();
+            Ok(())
+        })?,
+    )?;
     g.set("NewImageHandle", lua.create_function(|_, ()| Ok(ImageHandle(None)))?)?;
     g.set("RenderInit", lua.create_function(|_, _: MultiValue| Ok(()))?)?;
     g.set(

@@ -5,6 +5,7 @@ mod host;
 mod http;
 mod input;
 mod install;
+mod selfupdate;
 mod socket;
 mod subscript;
 mod ttf;
@@ -287,6 +288,7 @@ async fn install_with_progress(app: &App, install: install::Install) -> Option<i
 
 /// Runs one app; called from each binary's macroquad main.
 pub async fn run(app: &App) {
+    selfupdate::init(app.name, app.game);
     let layout = match install::prepare(app) {
         Ok(Prepared::Ready(layout)) => layout,
         Ok(Prepared::NeedsInstall(install)) => match install_with_progress(app, install).await {
@@ -336,6 +338,7 @@ pub async fn run(app: &App) {
             };
             if exit || (is_quit_requested() && can_exit(&lua)) {
                 dispatch(&lua, "OnExit", ());
+                selfupdate::apply_on_exit();
                 return;
             }
             next_frame().await;
@@ -820,6 +823,10 @@ mod tests {
             assert(release.isNewer("0.1.1", "0.1"))
             assert(not release.isNewer("v0.1.0", "0.1.0"))
             assert(not release.isNewer("v0.0.9", "0.1.0"))
+            local assets = { { name = "a.zip", browser_download_url = "u1" }, { name = "a.tar.gz", browser_download_url = "u2" } }
+            assert(release.findAsset(assets, "a.tar.gz") == "u2")
+            assert(release.findAsset(assets, "b.tar.gz") == nil)
+            assert(release.findAsset(assets, nil) == nil and release.findAsset(nil, "a.zip") == nil)
             "#,
         )
         .exec()

@@ -22,6 +22,7 @@ They are not part of this repository: `scripts/fetch-upstream.sh <poe1|poe2>` cl
 src/bin/*.rs     the two app entry points
 src/lib.rs       window, Lua boot, frame loop, restart/exit
 src/install.rs   where PoB's files run from (repo, in place, or copied to the user data dir)
+src/selfupdate.rs the app's own update: downloads a release, applies it on exit
 src/api.rs       SimpleGraphic API exposed to Lua
 src/prelude.lua  Lua side of the API (callbacks, PCall, module loading)
 src/shared.lua   stand-ins for native modules (lcurl, luasocket, lua-utf8), main + sub-scripts
@@ -48,6 +49,8 @@ upstream/poe2    PathOfBuilding-PoE2 checkout (never edited, not versioned)
 scripts/fetch-upstream.sh  clones PoB's latest release into upstream/<game>
 scripts/bundle.sh  builds the PoB bundle shipped next to an app executable
 scripts/package.sh one game's release executable and its bundle in one folder
+installer/windows.iss      Inno Setup script for the Windows setup
+installer/linux/*.sh       per-user install / uninstall shipped in the Linux archive
 ```
 
 ## Run
@@ -83,7 +86,14 @@ There are two independent update streams:
 2. **This host (the Rust apps)**: through this repo's releases. CI (`.github/workflows/build.yml`)
    builds Linux and Windows packages on every push; pushing a `v*` tag matching the
    `Cargo.toml` version publishes them as a GitHub release, bundled with PoB's latest release.
-   The host shows a notice when a newer release exists; it does not install it by itself.
+   The host checks for a newer release on start (`reskin/release.lua`); a click downloads it
+   and it is applied when the app closes or restarts (`src/selfupdate.rs`):
+   - Windows, installed with the setup: the new setup runs silently, with the same choice of
+     current user or all users.
+   - Linux, installed with `install.sh` (or any writable folder): the release archive replaces
+     the files next to the executable; PoB's bundle only when it is newer than what PoB
+     already updated itself to.
+   - Windows zip, AppImage or read-only folders: the notice opens the release page.
 
 ## Packaging
 
@@ -93,9 +103,18 @@ scripts/package.sh poe1 dist/poe1   # PathOfBuildingResking + poe1/ bundle
 scripts/package.sh poe2 dist/poe2   # PathOfBuildingResking2 + poe2/ bundle
 ```
 
-Extract the archive into a writable folder (e.g. `%LOCALAPPDATA%\PathOfBuildingResking` or
-`~/.local/opt/PathOfBuildingResking`) and PoB runs and updates itself in place; from a
-read-only folder it is copied to the user data dir first.
+Releases ship, per game:
+
+- Windows: `<app>-<tag>-windows-x64-setup.exe` (Inno Setup, built by CI from
+  `installer/windows.iss`). It asks to install for the current user (no admin, PoB updates in
+  place) or for all users (Program Files; PoB's files are copied to `%APPDATA%` on first
+  start). Start menu entry, optional desktop shortcut, uninstall in Windows settings.
+  The portable `.zip` is still published.
+- Linux: `<app>-<tag>-linux-x64.tar.gz`. Extract it and run `./install.sh`: it installs into
+  `~/.local/opt/<app>` with an application menu entry; `uninstall.sh` there removes both.
+
+Any writable folder works too: PoB runs and updates itself in place; from a read-only folder
+it is copied to the user data dir first.
 
 Builds and settings live in `Documents/Path of Building/` (PoE2: `Path of Building (PoE2)/`),
 shared with the official app.
@@ -179,4 +198,4 @@ PoE2 texture arrays. Not implemented yet:
 - `lua-utf8` pattern functions are byte-based (exact for PoB's ASCII patterns)
 - Runtime window title, async image decoding
 - HTTP ignores PoB's "IP version" and "disable SSL verification" options
-- Installers: releases are plain archives.
+- No app icon yet (window, shortcuts and setup use the default one)

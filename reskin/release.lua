@@ -1,6 +1,8 @@
--- Update notice for the Resking host itself (PoB's own content updates are handled by PoB's
--- updater). Checks GitHub's latest release once per launch and, when it is newer than this
--- build, shows a small clickable notice in the bottom-left corner that opens the release page.
+-- Updates of the Resking host itself (PoB's own content updates are handled by PoB's updater).
+-- Checks GitHub's latest release once per launch and, when it is newer than this build, shows a
+-- small clickable notice in the bottom-left corner. Installs that can update themselves (see
+-- src/selfupdate.rs) download the release and apply it when the app closes or restarts; the
+-- others open the release page.
 
 local dkjson = require("dkjson")
 local theme = require("reskin.theme")
@@ -45,12 +47,72 @@ function release.check(currentVersion)
 		if type(data) == "table" and data.tag_name and data.html_url and release.isNewer(data.tag_name, currentVersion) then
 			state.version = data.tag_name
 			state.url = data.html_url
+			state.assetUrl = release.findAsset(data.assets, GetAppUpdateAsset and GetAppUpdateAsset(data.tag_name))
 		end
 	end)
 end
 
+-- Download URL of the asset named `name` in a GitHub release's asset list.
+function release.findAsset(assets, name)
+	if not name or type(assets) ~= "table" then
+		return nil
+	end
+	for _, asset in ipairs(assets) do
+		if asset.name == name then
+			return asset.browser_download_url
+		end
+	end
+end
+
+local function updateStatus()
+	if not state.downloading then
+		return nil
+	end
+	local progress, ready, errMsg = GetAppUpdateStatus()
+	if errMsg then
+		return "failed", errMsg
+	end
+	return ready and "ready" or "downloading", progress
+end
+
+local function noticeLabel()
+	local status, detail = updateStatus()
+	if status == "downloading" then
+		return string.format("Downloading Resking %s... %d%%", state.version, math.floor(detail * 100))
+	elseif status == "ready" then
+		return "Resking " .. state.version .. " installs when you close the app. Click to restart now"
+	elseif status == "failed" then
+		return "Resking update failed (" .. detail .. "). Click to open the release page"
+	elseif state.assetUrl then
+		return "Resking " .. state.version .. " is available. Click to update"
+	end
+	return "Resking " .. state.version .. " is available. Click to download"
+end
+
+local function onNoticeClick()
+	local status = updateStatus()
+	if status == "downloading" then
+		return
+	elseif status == "ready" then
+		-- Same unsaved-build prompt as closing the window; the update applies on exit either way.
+		RequestAppUpdateRelaunch()
+		if launch:CanExit() then
+			Exit()
+		end
+	elseif state.assetUrl and status ~= "failed" then
+		local errMsg = StartAppUpdate(state.assetUrl)
+		state.downloading = not errMsg
+		if errMsg then
+			state.assetUrl = nil
+		end
+	else
+		OpenURL(state.url)
+		state.dismissed = true
+	end
+end
+
 local function noticeRect(screenHeight)
-	local label = "Resking " .. state.version .. " is available. Click to download"
+	local label = noticeLabel()
 	local width = theme.width(13, "UI", label) + 24
 	return { x = MARGIN, y = screenHeight - NOTICE_HEIGHT - MARGIN, w = width, h = NOTICE_HEIGHT }, label
 end
@@ -64,15 +126,14 @@ local function isShown()
 	return state.version and not state.dismissed
 end
 
--- Before PoB handles input: a click on the notice opens the release page and is consumed.
+-- Before PoB handles input: a click on the notice is consumed.
 function release.input(inputEvents, screenHeight)
 	if not isShown() or not isHovered(noticeRect(screenHeight)) then
 		return
 	end
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
-			OpenURL(state.url)
-			state.dismissed = true
+			onNoticeClick()
 			inputEvents[id] = nil
 			return
 		end
