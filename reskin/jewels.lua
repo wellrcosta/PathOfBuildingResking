@@ -198,7 +198,7 @@ function jewels.clusterQuery(info, choices)
 		end
 	end
 	local query = {
-		status = { option = "available" },
+		status = { option = trade.LISTING_STATUS },
 		type = info.baseName,
 		stats = { { type = "and", filters = filters } },
 	}
@@ -259,7 +259,7 @@ end
 
 local function optionRow(x, y, width, checked, title, note, right, rightColor, onToggle)
 	checkbox(x, y + 2, checked)
-	theme.text(x + 34, y, 15, "UI BOLD", colors.text, ui.fit(15, "UI BOLD", title, width - 230))
+	ui.fitted(x + 34, y, 15, "UI BOLD", colors.text, title, width - 230)
 	if note then
 		theme.text(x + 34, y + 22, 13, "UI", colors.faint, note)
 	end
@@ -341,7 +341,21 @@ local function tradeStateFor(entry)
 	return tradeState
 end
 
-local function drawPrices(tradeState, x, y, width)
+-- What tells listings apart where the price alone doesn't: a timeless jewel's seed line
+-- ("Commissioned 5980 coins to commemorate Cadiro"), the explicit with a 3+ digit number.
+local function listingNote(item)
+	for _, mod in ipairs(item and item.explicitMods or { }) do
+		-- Plain text, or { description = "..." } with "[id|Name]" links in it.
+		local line = type(mod) == "table" and mod.description or mod
+		line = type(line) == "string" and line:gsub("%[[^%]|]*|([^%]]*)%]", "%1"):gsub("%[([^%]]*)%]", "%1")
+		if line and line:find("%d%d%d") then
+			return line
+		end
+	end
+end
+
+-- describe(item): the finder's own line for a listing (a timeless seed and what it gives).
+local function drawPrices(tradeState, x, y, width, describe)
 	local prices = tradeState.prices
 	if not prices then
 		return y
@@ -357,14 +371,20 @@ local function drawPrices(tradeState, x, y, width)
 	end
 	theme.text(x, y, 14, "UI BOLD", colors.text, string.format("%d listed. Cheapest:", prices.total or 0))
 	y = y + 24
-	for _, price in ipairs(prices.list or { }) do
-		theme.text(x, y, 14, "UI", colors.text, price)
-		y = y + 20
+	for index, price in ipairs(prices.list or { }) do
+		theme.text(x, y, 14, "UI BOLD", colors.accentText, price)
+		local item = prices.items and prices.items[index]
+		local note = describe and describe(item) or listingNote(item)
+		if note then
+			y = y + ui.wrapped(x + 90, y, 13, "UI", colors.muted, note, width - 90, 17) + 4
+		else
+			y = y + 20
+		end
 	end
 	return y
 end
 
-local function drawSearchPanel(build, entry, query, missing, summary, x, y, width, height, needsStats)
+local function drawSearchPanel(build, entry, query, missing, summary, x, y, width, height, needsStats, describe)
 	theme.rect(x, y, width, height, "131A33")
 	theme.rect(x, y, 1, height, colors.line)
 	local cx, inner = x + PAD, width - PAD * 2
@@ -406,7 +426,7 @@ local function drawSearchPanel(build, entry, query, missing, summary, x, y, widt
 		trade.search(tradeState, function(url) if url then Copy(url) end end)
 	end)
 	cy = cy + 56
-	drawPrices(tradeState, cx, cy, inner)
+	drawPrices(tradeState, cx, cy, inner, describe)
 end
 
 local function listLabel(build, entry)
@@ -446,8 +466,8 @@ local function drawList(build, list, x, y, width, height)
 		elseif clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(rect.x, rect.y, rect.w, rect.h, colors.tile, 8)
 		end
-		theme.text(cx, cy, 14, "UI BOLD", RARITY_COLORS[entry.item.rarity] or colors.text, ui.fit(14, "UI BOLD", entry.item.title or entry.item.name, width - 40))
-		theme.text(cx, cy + 20, 12, "UI", colors.faint, ui.fit(12, "UI", listLabel(build, entry), width - 40))
+		ui.fitted(cx, cy, 14, "UI BOLD", RARITY_COLORS[entry.item.rarity] or colors.text, entry.item.title or entry.item.name, width - 40)
+		ui.fitted(cx, cy + 20, 12, "UI", colors.faint, listLabel(build, entry), width - 40)
 		clicks:add(rect, function() state.selected = index end)
 		cy = cy + 48
 		if cy > y + height - 40 then
@@ -489,7 +509,7 @@ local function drawFinder(build, entry, viewport, mainX, mainW)
 	SetViewport(column.x, column.y, column.w, column.h)
 	clicks:at(column.x, column.y, column)
 	local top = 20 - state.scroll
-	local query, missing, summary, bottom
+	local query, missing, summary, bottom, describe
 	if entry.kind == "cluster" then
 		local info = clusterInfo(build, entry)
 		local choices = choicesFor(entry, info)
@@ -499,14 +519,14 @@ local function drawFinder(build, entry, viewport, mainX, mainW)
 	else
 		local result = timeless.draw(build, entry, clicks, PAD, top, mainW - PAD * 2)
 		if result then
-			query, missing, summary, bottom = result.query, result.missing or { }, result.summary, result.bottom
+			query, missing, summary, bottom, describe = result.query, result.missing or { }, result.summary, result.bottom, result.describe
 		end
 	end
 	SetViewport()
 	clicks:at(0, 0, nil)
 	state.column, state.content = column, (bottom or top) - top + 40
 	if query then
-		drawSearchPanel(build, entry, query, missing, summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, entry.kind == "cluster")
+		drawSearchPanel(build, entry, query, missing, summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, entry.kind == "cluster", describe)
 	end
 end
 
@@ -556,6 +576,7 @@ end
 
 -- Exposed for tests and dev scripts.
 jewels.analyseCluster = analyseCluster
+jewels.tradeStates = state.trades
 function jewels.debugSelect(index)
 	state.selected = index
 end

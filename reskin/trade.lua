@@ -13,7 +13,9 @@ local trade = { }
 -- PoE1's helpers can gzip a query into the URL path; PoE2's trade site takes ?q=<json>.
 local IS_POE2 = tradeHelpers.B64GzipEncode == nil
 local REALM = IS_POE2 and "poe2" or "pc"
-local LISTING_STATUS = "available"
+-- Instant Buyout only: "in person" trades are rarely used now (the site can still switch).
+local LISTING_STATUS = "securable"
+trade.LISTING_STATUS = LISTING_STATUS
 local MATTERS = 0.02 -- a mod "matters" when losing it costs at least 2% damage or defense
 local MAX_LEAGUES = 4
 
@@ -324,11 +326,13 @@ function trade.checkPrices(state)
 				state.prices = { error = "Could not load prices: " .. tostring(fetchErr), url = url }
 				return
 			end
-			local list = { }
+			-- Prices as text, and each listing's item (trade JSON) for whoever needs more of it.
+			local list, items = { }, { }
 			for _, listing in ipairs(listings.result) do
 				table.insert(list, formatPrice(listing.listing and listing.listing.price))
+				table.insert(items, listing.item or { })
 			end
-			state.prices = { total = data.total or #list, list = list, url = url }
+			state.prices = { total = data.total or #list, list = list, items = items, url = url }
 		end)
 	end)
 end
