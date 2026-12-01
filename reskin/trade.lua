@@ -7,6 +7,7 @@ local dkjson = require("dkjson")
 local tradeHelpers = require("Classes.TradeHelpers")
 local buySimilar = require("Classes.CompareBuySimilar")
 local trial = require("reskin.trial")
+local jewelPreview = require("reskin.jewel_preview")
 local colors = theme.colors
 
 local trade = { }
@@ -213,7 +214,7 @@ local function listingImpact(state, index)
 		return false
 	end
 	local calcFunc, base = state.build.calcsTab:GetMiscCalculator()
-	local measured, output = pcall(calcFunc, { repSlotName = state.slotName, repItem = item })
+	local measured, output = pcall(calcFunc, jewelPreview.override(state.build, state.slotName, item))
 	prices.impacts[index] = measured and output and { item = item, parts = trial.compare(base, output) } or false
 	return prices.impacts[index]
 end
