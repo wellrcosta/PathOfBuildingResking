@@ -6,6 +6,7 @@ local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local trade = require("reskin.trade")
 local timeless = require("reskin.timeless")
+local clusterLayout = require("reskin.cluster_layout")
 local colors = theme.colors
 
 local jewels = { }
@@ -146,13 +147,43 @@ local function choicesFor(entry, info)
 	local key = entry.item
 	local choices = state.choices[key]
 	if not choices then
-		choices = { notables = { }, extras = { }, sockets = info.usedSockets > 0, exactCount = true }
+		-- layout: index into the layout options, or false for "any layout" (no position check).
+		choices = { notables = { }, extras = { }, sockets = info.usedSockets > 0, layout = 1 }
 		for _, notable in ipairs(info.notables) do
 			choices.notables[notable.name] = notable.allocated
 		end
 		state.choices[key] = choices
 	end
 	return choices
+end
+
+-- The notables the search asks for, in the jewel's order.
+local function wantedNotables(info, choices)
+	local names = { }
+	for _, notable in ipairs(info.notables) do
+		if choices.notables[notable.name] then
+			table.insert(names, notable.name)
+		end
+	end
+	return names
+end
+
+-- Passive counts and other notables that keep the wanted notables (and used sockets) reachable
+-- without taking the unwanted one (cluster_layout.lua); recomputed when the choices change.
+local function layoutOptions(info, choices)
+	local wanted = wantedNotables(info, choices)
+	local usedSockets = choices.sockets and info.usedSockets or 0
+	local signature = table.concat(wanted, ";") .. "|" .. usedSockets
+	if choices.layoutFor ~= signature then
+		local cluster = data and data.clusterJewels and data.clusterJewels.jewels[info.baseName]
+		local tag = info.skill and info.skill.tag
+		choices.layoutFor = signature
+		choices.options = (cluster and tag and #wanted > 0)
+			and clusterLayout.options(cluster, info.baseName, tag, wanted, #info.notables, info.sockets, usedSockets)
+			or { }
+		choices.layout = #choices.options > 0 and 1 or false
+	end
+	return choices.options
 end
 
 -- Lines whose "#" is replaced by a number become "#"; their value is kept for the minimum.
@@ -180,8 +211,9 @@ function jewels.clusterQuery(info, choices)
 	if info.skill and info.skill.enchant then
 		add("enchant", table.concat(info.skill.enchant, "\n"))
 	end
-	if choices.exactCount and info.nodeCount then
-		add("enchant", "Adds # Passive Skills", { min = info.nodeCount, max = info.nodeCount })
+	local option = choices.layout and layoutOptions(info, choices)[choices.layout]
+	if option then
+		add("enchant", "Adds # Passive Skills", { min = option.nodeCount, max = option.nodeCount })
 	end
 	if choices.sockets and info.sockets > 0 then
 		add(info.socketsType or "explicit", "# Added Passive Skills are Jewel Sockets", { min = info.sockets })
@@ -197,10 +229,22 @@ function jewels.clusterQuery(info, choices)
 			add("explicit", text, value and { min = value } or nil)
 		end
 	end
+	local groups = { { type = "and", filters = filters } }
+	-- The unwanted notable must be one of those that stay off the path.
+	if option and option.others and #option.others > 0 then
+		local others = { }
+		for _, name in ipairs(option.others) do
+			local stat = trade.stat("explicit", "1 Added Passive Skill is " .. name)
+			if stat then
+				table.insert(others, { id = stat.id })
+			end
+		end
+		table.insert(groups, { type = "count", value = { min = 1 }, filters = others })
+	end
 	local query = {
 		status = { option = trade.LISTING_STATUS },
 		type = info.baseName,
-		stats = { { type = "and", filters = filters } },
+		stats = groups,
 	}
 	return { query = query, sort = { price = "asc" } }, missing
 end
@@ -210,8 +254,9 @@ function jewels.clusterSummary(info, choices)
 	if info.skill then
 		table.insert(parts, info.skill.name:lower())
 	end
-	if choices.exactCount and info.nodeCount then
-		table.insert(parts, "exactly " .. info.nodeCount .. " passives")
+	local option = choices.layout and layoutOptions(info, choices)[choices.layout]
+	if option then
+		table.insert(parts, option.nodeCount .. " passives")
 	end
 	if choices.sockets and info.sockets > 0 then
 		table.insert(parts, info.sockets .. (info.sockets == 1 and " jewel socket" or " jewel sockets"))
@@ -228,7 +273,9 @@ function jewels.clusterSummary(info, choices)
 		table.insert(parts, "with " .. table.concat(wanted, " and "))
 	end
 	local text = table.concat(parts, ", ") .. "."
-	if others > 0 and #wanted > 0 then
+	if option and option.others then
+		text = text .. " Other notable: one of " .. #option.others .. " that stay off your path."
+	elseif others > 0 and #wanted > 0 then
 		text = text .. (others == 1 and " Any third notable." or " Any other notables.")
 	end
 	return text
@@ -282,6 +329,51 @@ local function measureNext(build, info)
 	end
 end
 
+local function layoutText(info, option)
+	local passives = string.format("%d passives, %d %s", option.nodeCount, option.cost, option.cost == 1 and "point" or "points")
+	if not option.others then
+		return passives, nil
+	end
+	return passives, "The other notable can be: " .. table.concat(option.others, ", ")
+end
+
+-- Where the notables land decides the path: each option is a passive count (and, when you
+-- leave a notable out, the notables it can be) with the points it takes to reach yours.
+local function drawLayouts(info, choices, x, y, width)
+	local options = layoutOptions(info, choices)
+	local cx, inner = x + 20, width - 40
+	local textW = inner - 40
+	local subtitle = #options > 0
+		and "Where a notable lands depends on the passive count and on the other notables. Fewer points is better; more accepted notables means more listings, so cheaper."
+		or "No layout check here (pick the notables you want first, at most one left out)."
+	local subtitleH = ui.wrappedHeight(12, "UI", subtitle, inner, 16)
+	local rowsH = 0
+	for _, option in ipairs(options) do
+		local _, others = layoutText(info, option)
+		rowsH = rowsH + 24 + (others and ui.wrappedHeight(13, "UI", others, textW, 17) or 0) + 12
+	end
+	rowsH = rowsH + 36
+	theme.box(x, y, width, 52 + subtitleH + rowsH, colors.panel, colors.line, 12)
+	theme.text(cx, y + 16, 16, "UI BOLD", colors.text, "Passive count and the other notable")
+	local cy = y + 42 + ui.wrapped(cx, y + 42, 12, "UI", colors.faint, subtitle, inner, 16) + 10
+	for index, option in ipairs(options) do
+		local passives, others = layoutText(info, option)
+		local rowH = 24 + (others and ui.wrappedHeight(13, "UI", others, textW, 17) or 0)
+		checkbox(cx, cy, choices.layout == index)
+		local mine = option.nodeCount == info.nodeCount and "  (yours has " .. info.nodeCount .. ")" or ""
+		theme.text(cx + 34, cy + 1, 15, "UI BOLD", colors.text, passives .. mine)
+		if others then
+			ui.wrapped(cx + 34, cy + 24, 13, "UI", colors.muted, others, textW, 17)
+		end
+		clicks:add({ x = cx - 6, y = cy - 6, w = inner + 12, h = rowH + 10 }, function() choices.layout = index end)
+		cy = cy + rowH + 12
+	end
+	checkbox(cx, cy, choices.layout == false)
+	theme.text(cx + 34, cy + 1, 15, "UI BOLD", colors.text, "Any passive count, any other notable (no position check)")
+	clicks:add({ x = cx - 6, y = cy - 6, w = inner + 12, h = 34 }, function() choices.layout = false end)
+	return y + 52 + subtitleH + rowsH
+end
+
 local function drawCluster(build, entry, x, y, width)
 	local info = clusterInfo(build, entry)
 	measureNext(build, info)
@@ -304,7 +396,7 @@ local function drawCluster(build, entry, x, y, width)
 		y = y + 20 + #lines * 20 + 16
 	end
 	local cardTop = y
-	local rows = 2 + #info.notables + #info.extras + (info.sockets > 0 and 1 or 0)
+	local rows = 1 + #info.notables + #info.extras + (info.sockets > 0 and 1 or 0)
 	theme.box(x, y, width, 56 + rows * ROW_HEIGHT, colors.panel, colors.line, 12)
 	theme.text(x + 20, y + 16, 16, "UI BOLD", colors.text, "What the jewel must have")
 	local cx, cy, inner = x + 20, y + 52, width - 40
@@ -321,15 +413,12 @@ local function drawCluster(build, entry, x, y, width)
 			choices.sockets = not choices.sockets
 		end)
 	end
-	cy = optionRow(cx, cy, inner, choices.exactCount, "Exactly " .. tostring(info.nodeCount) .. " passives", "Fewer passives means a shorter path to the notables", nil, nil, function()
-		choices.exactCount = not choices.exactCount
-	end)
 	for _, line in ipairs(info.extras) do
 		cy = optionRow(cx, cy, inner, choices.extras[line], (line:gsub(ALSO_GRANT, "Also: ")), "A small bonus line; yours has it", nil, nil, function()
 			choices.extras[line] = not choices.extras[line]
 		end)
 	end
-	return cardTop + 56 + rows * ROW_HEIGHT
+	return drawLayouts(info, choices, x, cardTop + 56 + rows * ROW_HEIGHT + 16, width)
 end
 
 local function tradeStateFor(entry)

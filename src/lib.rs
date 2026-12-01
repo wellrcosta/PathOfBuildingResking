@@ -83,7 +83,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 28] = [
+const RESKIN_MODULES: [(&str, &str); 29] = [
     ("reskin.theme", include_str!("../reskin/theme.lua")),
     ("reskin.guide", include_str!("../reskin/guide.lua")),
     ("reskin.assumptions", include_str!("../reskin/assumptions.lua")),
@@ -103,6 +103,7 @@ const RESKIN_MODULES: [(&str, &str); 28] = [
     ("reskin.assumptions_tab", include_str!("../reskin/assumptions_tab.lua")),
     ("reskin.jewels", include_str!("../reskin/jewels.lua")),
     ("reskin.timeless", include_str!("../reskin/timeless.lua")),
+    ("reskin.cluster_layout", include_str!("../reskin/cluster_layout.lua")),
     ("reskin.framed", include_str!("../reskin/framed.lua")),
     ("reskin.sharing", include_str!("../reskin/sharing.lua")),
     ("reskin.poe2", include_str!("../reskin/poe2.lua")),
@@ -766,6 +767,7 @@ mod tests {
                 ["enchant|# Added Passive Skills are Jewel Sockets"] = { id = "enchant.stat_4079888060" },
                 ["explicit|1 Added Passive Skill is Conjured Wall"] = { id = "explicit.stat_4105031548" },
                 ["explicit|1 Added Passive Skill is Mage Hunter"] = { id = "explicit.stat_2118664144" },
+                ["explicit|1 Added Passive Skill is Essence Rush"] = { id = "explicit.stat_3693130674" },
             }
             package.loaded["reskin.trade"] = { stat = function(statType, text) return stats[statType .. "|" .. text] end }
             package.loaded["reskin.timeless"] = { }
@@ -776,18 +778,29 @@ mod tests {
                 notables = { { name = "Conjured Wall", allocated = true }, { name = "Essence Rush", allocated = false }, { name = "Mage Hunter", allocated = true } },
                 extras = { "Added Small Passive Skills also grant: +2% to Fire Resistance" },
             }
-            local choices = { notables = { ["Conjured Wall"] = true, ["Mage Hunter"] = true }, extras = { }, sockets = true, exactCount = true }
+            -- No layout check: the type, sockets and the two notables.
+            local choices = { notables = { ["Conjured Wall"] = true, ["Mage Hunter"] = true }, extras = { }, sockets = true, layout = false,
+                layoutFor = "Conjured Wall;Mage Hunter|2", options = { } }
             local query, missing = jewels.clusterQuery(info, choices)
             local filters = query.query.stats[1].filters
             assert(query.query.type == "Large Cluster Jewel")
             assert(#missing == 0, table.concat(missing, ";"))
-            assert(#filters == 5, #filters)
+            assert(#filters == 4, #filters)
             assert(filters[1].id == "enchant.stat_3948993189" and filters[1].value.option == 10)
-            assert(filters[2].value.min == 8 and filters[2].value.max == 8)
-            assert(filters[3].id == "enchant.stat_4079888060" and filters[3].value.min == 2)
-            assert(filters[4].id == "explicit.stat_4105031548" and filters[5].id == "explicit.stat_2118664144")
+            assert(filters[2].id == "enchant.stat_4079888060" and filters[2].value.min == 2)
+            assert(filters[3].id == "explicit.stat_4105031548" and filters[4].id == "explicit.stat_2118664144")
             local summary = jewels.clusterSummary(info, choices)
             assert(summary:find("with Conjured Wall and Mage Hunter", 1, true) and summary:find("Any third notable", 1, true), summary)
+            -- A layout option: exact passive count, and the third notable one of those off the path.
+            choices.options = { { nodeCount = 8, cost = 5, others = { "Essence Rush" } } }
+            choices.layout = 1
+            query = jewels.clusterQuery(info, choices)
+            filters = query.query.stats[1].filters
+            assert(#filters == 5 and filters[2].value.min == 8 and filters[2].value.max == 8)
+            local others = query.query.stats[2]
+            assert(others.type == "count" and others.value.min == 1 and others.filters[1].id == "explicit.stat_3693130674")
+            summary = jewels.clusterSummary(info, choices)
+            assert(summary:find("8 passives", 1, true) and summary:find("one of 1 that stay off your path", 1, true), summary)
             -- A bonus line asked for but unknown to the trade site is reported, not sent.
             choices.extras[info.extras[1]] = true
             local _, missingNow = jewels.clusterQuery(info, choices)
@@ -825,6 +838,39 @@ mod tests {
     #[test]
     fn app_icons_decode() {
         assert!(window_icon(POE1.icon).is_some() && window_icon(POE2.icon).is_some());
+    }
+
+    #[test]
+    fn cluster_layout_matches_pob_placement() {
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
+        for (name, source) in RESKIN_MODULES {
+            preload.set(name, lua.load(source).into_function().unwrap()).unwrap();
+        }
+        lua.load(
+            r#"
+            local layout = require("reskin.cluster_layout")
+            -- PoB's Large cluster template (Data/ClusterJewels.lua).
+            local large = { size = "Large", minNodes = 8, maxNodes = 12, totalIndicies = 12,
+                smallIndicies = { 0, 4, 6, 8, 10, 2, 7, 5, 9, 3, 11, 1 },
+                notableIndicies = { 6, 4, 8, 10, 2 }, socketIndicies = { 4, 8, 6 } }
+            local order = { ["Prismatic Heart"] = 1, ["Widespread Destruction"] = 2, ["Blast-Freeze"] = 3 }
+            -- A real 8-passive, 2-socket jewel: PoB puts entrance, Prismatic Heart, socket, small,
+            -- Widespread Destruction, small, socket, Blast-Freeze round the ring.
+            local ring = layout.ring(large, 8, 2, { "Blast-Freeze", "Widespread Destruction", "Prismatic Heart" }, order)
+            local kinds = { }
+            for _, node in ipairs(ring) do table.insert(kinds, node.name or node.kind) end
+            assert(table.concat(kinds, ",") == "Small,Prismatic Heart,Socket,Small,Widespread Destruction,Small,Socket,Blast-Freeze", table.concat(kinds, ","))
+            local wanted = { ["Prismatic Heart"] = true, ["Blast-Freeze"] = true }
+            assert(layout.ringCost(ring, wanted, 0) == 3, "both notables, one each way")
+            assert(layout.ringCost(ring, wanted, 2) == 5, "plus both sockets, still skipping the third")
+            -- Wanting the middle notable only, with nothing else allowed on the way: impossible
+            -- to skip both others, as each side passes one.
+            assert(layout.ringCost(ring, { ["Widespread Destruction"] = true }, 0) == nil)
+            "#,
+        )
+        .exec()
+        .unwrap();
     }
 
     #[test]
