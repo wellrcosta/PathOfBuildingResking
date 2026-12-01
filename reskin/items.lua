@@ -765,16 +765,14 @@ end
 
 local function drawSwapRow(build, slot, item, x, y, width)
 	local itemsTab = build.itemsTab
-	local tryW = theme.width(13, "UI", "Try") + 20
 	local equipW = theme.width(13, "UI", "Equip") + 20
-	local compareW = theme.width(13, "UI", "Compare") + 20
-	local textW = width - tryW - equipW - compareW - 28
+	local textW = width - equipW - 12
 	local cy = y + ui.wrapped(x, y, 14, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW, 18)
 	local where = equippedIn(itemsTab, item.id)
 	cy = cy + ui.wrapped(x, cy, 12, "UI", colors.faint, (item.baseName or "") .. (where and ("  ·  now in " .. where) or ""), textW, 16)
 	local impact = not changesTree(item) and swapImpact(build, slot, item)
 	if changesTree(item) then
-		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Adds passives to allocate: Try it to see the numbers.", textW, 17)
+		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
 	elseif impact == nil then
 		theme.text(x, cy, 13, "UI", colors.faint, "measuring...")
 		cy = cy + 18
@@ -793,17 +791,11 @@ local function drawSwapRow(build, slot, item, x, y, width)
 		end
 		cy = cy + 18
 	end
-	local bx = x + width - tryW - equipW - compareW - 16
-	for _, button in ipairs({
-		{ "Compare", compareW, function() state.compare = { slotName = slot.slotName, item = item } end },
-		{ "Equip", equipW, function() equip(itemsTab, slot, item.id) end },
-		{ "Try", tryW, function() trial.equipExisting(build, slot.slotName, item.id, itemName(item) .. " in " .. (slot.label or slot.slotName)) end },
-	}) do
-		theme.box(bx, y, button[2], 24, hovered(bx, y, button[2], 24) and colors.track or colors.tile, "3D4B7A", 6)
-		theme.text(bx + 10, y + 4, 13, "UI", colors.text, button[1])
-		addButton({ x = bx, y = y, w = button[2], h = 24 }, button[3])
-		bx = bx + button[2] + 8
-	end
+	-- Equip opens the side-by-side compare, which equips from there.
+	local bx = x + width - equipW
+	theme.box(bx, y, equipW, 24, hovered(bx, y, equipW, 24) and colors.track or colors.tile, "3D4B7A", 6)
+	theme.text(bx + 10, y + 4, 13, "UI", colors.text, "Equip")
+	addButton({ x = bx, y = y, w = equipW, h = 24 }, function() state.compare = { slotName = slot.slotName, item = item } end)
 	return math.max(cy, y + 28) + 10
 end
 
@@ -966,14 +958,14 @@ end
 local function drawPastedSlot(build, slot, x, y, width)
 	local itemsTab = build.itemsTab
 	local current = itemsTab.items[slot.selItemId]
-	local tryW = theme.width(13, "UI", "Try") + 20
-	local textW = width - tryW - (theme.width(13, "UI", "Compare") + 20) - 20
+	local equipW = theme.width(13, "UI", "Equip") + 20
+	local textW = width - equipW - 12
 	theme.text(x, y, 14, "UI BOLD", colors.text, slotLabel(build, slot))
 	local cy = y + 20
 	cy = cy + ui.wrapped(x, cy, 13, "UI", colors.faint, current and ("instead of " .. itemName(current)) or "empty now", textW, 17)
 	local cx = x
 	if changesTree(state.pasted.item) then
-		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Adds passives to allocate: Try it to see the numbers.", textW, 17)
+		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
 	else
 		local impact = pastedImpact(build, slot.slotName)
 		if impact == nil then
@@ -994,18 +986,11 @@ local function drawPastedSlot(build, slot, x, y, width)
 			cy = cy + 18
 		end
 	end
-	local compareW = theme.width(13, "UI", "Compare") + 20
-	local cbx = x + width - tryW - compareW - 8
-	theme.box(cbx, y, compareW, 24, hovered(cbx, y, compareW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-	theme.text(cbx + 10, y + 4, 13, "UI", colors.text, "Compare")
-	clicks:add({ x = cbx, y = y, w = compareW, h = 24 }, function()
+	local bx = x + width - equipW
+	theme.box(bx, y, equipW, 24, hovered(bx, y, equipW, 24) and colors.track or colors.tile, "3D4B7A", 6)
+	theme.text(bx + 10, y + 4, 13, "UI", colors.text, "Equip")
+	clicks:add({ x = bx, y = y, w = equipW, h = 24 }, function()
 		state.compare = { slotName = slot.slotName, item = state.pasted.item, pasted = true }
-	end)
-	local bx = x + width - tryW
-	theme.box(bx, y, tryW, 24, hovered(bx, y, tryW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-	theme.text(bx + 10, y + 4, 13, "UI", colors.text, "Try")
-	clicks:add({ x = bx, y = y, w = tryW, h = 24 }, function()
-		trial.equip(build, slot.slotName, pastedCopy(), itemName(state.pasted.item) .. " in " .. slotLabel(build, slot))
 	end)
 	return cy + 12
 end
