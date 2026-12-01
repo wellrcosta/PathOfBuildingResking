@@ -11,6 +11,7 @@
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
+local trial = require("reskin.trial")
 local colors = theme.colors
 
 local timeless = { }
@@ -275,6 +276,12 @@ local function stateFor(build, entry)
 			revision = build.outputRevision, info = analyse(build, entry), batch = 1,
 			picked = previous and previous.picked, anyConqueror = previous and previous.anyConqueror or false,
 		}
+		-- Trying another seed changes only the seed: the same socket and passives keep the scan.
+		local old = previous and previous.info
+		if old and old.socketId == state.info.socketId and old.jewelType == state.info.jewelType
+			and table.concat(old.nodeIds or { }, ",") == table.concat(state.info.nodeIds or { }, ",") then
+			state.seeds = previous.seeds
+		end
 		states[entry.item] = state
 	end
 	return state
@@ -593,14 +600,14 @@ local function seedLine(state, labels, entry)
 end
 
 -- 3. The best seeds and what each gives.
-local function drawResults(clicks, state, ranking, x, y, width, batchSize)
+local function drawResults(build, clicks, state, ranking, x, y, width, batchSize)
 	local keys = pickedLabels(state)
 	local cx, inner = x + 20, width - 40
 	local shown = math.min(#ranking, RESULT_ROWS)
 	local lines, rowsH = { }, 0
 	for index = 1, shown do
 		lines[index] = seedLine(state, keys, ranking[index])
-		rowsH = rowsH + ui.wrappedHeight(13, "UI", lines[index], inner - 150, 17) + 12
+		rowsH = rowsH + math.max(ui.wrappedHeight(13, "UI", lines[index], inner - 240, 17), 28) + 12
 	end
 	local title
 	if #keys == 0 then
@@ -621,7 +628,16 @@ local function drawResults(clicks, state, ranking, x, y, width, batchSize)
 		local entry = ranking[index]
 		theme.text(cx, cy, 14, "UI BOLD", entry.seed == state.info.seed and colors.accentText or colors.text, "Seed " .. entry.seed)
 		theme.text(cx + 100, cy, 13, "UI", colors.faint, string.format("%d of %d", entry.count, #keys))
-		cy = cy + ui.wrapped(cx + 150, cy, 13, "UI", colors.muted, lines[index], inner - 150, 17) + 12
+		local lineH = ui.wrapped(cx + 150, cy, 13, "UI", colors.muted, lines[index], inner - 240, 17)
+		-- Try the seed in the build (Keep or Undo on the bar above the tabs).
+		if entry.seed ~= state.info.seed then
+			local w = theme.width(13, "UI", "Try") + 20
+			local bx = cx + inner - w
+			theme.box(bx, cy - 4, w, 26, clicks:hovered(bx, cy - 4, w, 26) and colors.track or colors.tile, "3D4B7A", 6)
+			theme.text(bx + 10, cy + 1, 13, "UI", colors.text, "Try")
+			clicks:add({ x = bx, y = cy - 4, w = w, h = 26 }, function() trial.timelessSeed(build, state.info.item, entry.seed) end)
+		end
+		cy = cy + math.max(lineH, 28) + 12
 	end
 	return y + 60 + rowsH + 16
 end
@@ -676,7 +692,7 @@ function timeless.draw(build, entry, clicks, x, y, width)
 	cy = drawStats(clicks, state, yours, x, cy, width)
 	local ranking = ranked(state)
 	local search, batchSize, conquerors = query(state, ranking)
-	cy = drawResults(clicks, state, ranking, x, cy, width, batchSize)
+	cy = drawResults(build, clicks, state, ranking, x, cy, width, batchSize)
 	local first = (state.batch - 1) * batchSize + 1
 	local last = math.min(#ranking, first + batchSize - 1)
 	local summary = "No seeds to search."
@@ -700,7 +716,17 @@ function timeless.draw(build, entry, clicks, x, y, width)
 			end
 		end
 	end
-	return { query = #ranking > 0 and search or nil, summary = summary, bottom = cy, describe = describe }
+	-- Try a listing's seed in the build.
+	local function try(item)
+		for _, mod in ipairs(item and item.explicitMods or { }) do
+			local line = type(mod) == "table" and mod.description or mod
+			local seed = type(line) == "string" and tonumber(line:match("(%d%d%d+)"))
+			if seed then
+				return function() trial.timelessSeed(build, info.item, seed) end
+			end
+		end
+	end
+	return { query = #ranking > 0 and search or nil, summary = summary, bottom = cy, describe = describe, try = try }
 end
 
 -- Exposed for tests and dev scripts.

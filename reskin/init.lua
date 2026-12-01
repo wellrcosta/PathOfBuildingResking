@@ -16,11 +16,19 @@ end
 local release = require("reskin.release")
 release.install()
 release.check(GetHostVersion and GetHostVersion())
+local trial = require("reskin.trial")
 local originalMainFrame = main.OnFrame
 function main:OnFrame(...)
-	require("reskin.shell").beginFrame()
+	local shell = require("reskin.shell")
+	shell.beginFrame()
 	release.frame()
+	-- A trial's Keep/Undo bar sits over the top of the tab area, on every tab.
+	trial.input(self.inputEvents)
 	originalMainFrame(self, ...)
+	if self.mode == "BUILD" then
+		local area = shell.viewport()
+		trial.draw(area.x + 16, area.y + 8, area.width - 32)
+	end
 end
 
 local overview = require("reskin.overview")

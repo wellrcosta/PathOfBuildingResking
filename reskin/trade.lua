@@ -6,6 +6,7 @@ local theme = require("reskin.theme")
 local dkjson = require("dkjson")
 local tradeHelpers = require("Classes.TradeHelpers")
 local buySimilar = require("Classes.CompareBuySimilar")
+local trial = require("reskin.trial")
 local colors = theme.colors
 
 local trade = { }
@@ -172,6 +173,51 @@ function trade.open(build, slotName, item)
 	}
 end
 
+-- Item text for each listing of a fetch response ({ id = text }), written by PoB's own trade
+-- code (TradeQueryRequests:FetchResultBlock), for both games: the response we already have
+-- goes straight to the callback PoB's fetch queue would call.
+function trade.itemTexts(body)
+	local texts = { }
+	local ok, requests = pcall(theme.newControl, "TradeQueryRequests")
+	if not ok or not requests then
+		return texts
+	end
+	requests:FetchResultBlock("", function(items)
+		for _, entry in ipairs(items or { }) do
+			if entry.id and entry.item_string then
+				texts[entry.id] = entry.item_string
+			end
+		end
+	end)
+	local queued = table.remove(requests.requestQueue.fetch)
+	if queued then
+		pcall(queued.callback, body)
+	end
+	return texts
+end
+
+-- What a listing changes on the build, measured one listing per frame: { item, parts } or false.
+local function listingImpact(state, index)
+	local prices = state.prices
+	if prices.impacts[index] ~= nil then
+		return prices.impacts[index]
+	end
+	if prices.measuredFrame == GetTime() then
+		return nil
+	end
+	prices.measuredFrame = GetTime()
+	local raw = prices.raws and prices.raws[index]
+	local ok, item = pcall(theme.newControl, "Item", raw)
+	if not raw or not ok or not item or not item.base then
+		prices.impacts[index] = false
+		return false
+	end
+	local calcFunc, base = state.build.calcsTab:GetMiscCalculator()
+	local measured, output = pcall(calcFunc, { repSlotName = state.slotName, repItem = item })
+	prices.impacts[index] = measured and output and { item = item, parts = trial.compare(base, output) } or false
+	return prices.impacts[index]
+end
+
 -- The value a mod must at least have: set by hand, or the strictness share of this item's roll.
 function trade.minimum(entry, strictness)
 	if entry.minOverride then
@@ -326,13 +372,15 @@ function trade.checkPrices(state)
 				state.prices = { error = "Could not load prices: " .. tostring(fetchErr), url = url }
 				return
 			end
-			-- Prices as text, and each listing's item (trade JSON) for whoever needs more of it.
-			local list, items = { }, { }
-			for _, listing in ipairs(listings.result) do
+			-- Prices as text, each listing's item (trade JSON) and its item text as PoB writes it.
+			local texts = trade.itemTexts(response.body)
+			local list, items, raws = { }, { }, { }
+			for index, listing in ipairs(listings.result) do
 				table.insert(list, formatPrice(listing.listing and listing.listing.price))
-				table.insert(items, listing.item or { })
+				items[index] = listing.item or { }
+				raws[index] = texts[listing.id]
 			end
-			state.prices = { total = data.total or #list, list = list, items = items, url = url }
+			state.prices = { total = data.total or #list, list = list, items = items, raws = raws, impacts = { }, url = url }
 		end)
 	end)
 end
@@ -435,6 +483,43 @@ local function drawItemCard(item, x, y, w)
 	return y + height
 end
 
+-- One listing: its price, what it changes on your build, and Try (equip it for real).
+local function drawListing(state, buttons, index, price, x, y, width)
+	theme.text(x, y, 14, "UI BOLD", colors.accentText, price)
+	local impact = listingImpact(state, index)
+	local tryW = theme.width(13, "UI", "Try") + 20
+	local textX, textW = x + 100, width - 100 - tryW - 10
+	local height = 22
+	if impact == nil then
+		theme.text(textX, y + 1, 13, "UI", colors.faint, "measuring...")
+	elseif not impact then
+		theme.text(textX, y + 1, 13, "UI", colors.faint, "can't be read")
+	elseif #impact.parts == 0 then
+		theme.text(textX, y + 1, 13, "UI", colors.faint, "no change to your numbers")
+	else
+		local cx, cy = textX, y + 1
+		for _, part in ipairs(impact.parts) do
+			local w = theme.width(13, "UI BOLD", part.label) + 12
+			if cx + w > textX + textW then
+				cx, cy = textX, cy + 18
+			end
+			theme.text(cx, cy, 13, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+			cx = cx + w
+		end
+		height = cy - y + 22
+	end
+	if impact then
+		local bx = x + width - tryW
+		theme.box(bx, y - 3, tryW, 24, colors.tile, "3D4B7A", 6)
+		theme.text(bx + 10, y + 1, 13, "UI", colors.text, "Try")
+		table.insert(buttons, { x = bx, y = y - 3, w = tryW, h = 24, onClick = function()
+			trial.equip(state.build, state.slotName, impact.item, price .. " " .. (impact.item.title or impact.item.name or "item"))
+			state.closed = true
+		end })
+	end
+	return y + height + 6
+end
+
 -- Draws the dialog over the whole screen; returns buttons (screen space, onClick handlers).
 function trade.draw(state, screenW, screenH)
 	local buttons = { }
@@ -448,6 +533,7 @@ function trade.draw(state, screenW, screenH)
 	local x = math.floor((screenW - w) / 2)
 	local y = 32
 	local h = screenH - 64
+	local dialogBottom = y + h - 16
 	SetDrawLayer(50, 1)
 	theme.box(x, y, w, h, colors.panel, "3D4B7A", 14)
 	theme.rect(x + 1, y + 1, w - 2, 68, "131A33", 13)
@@ -609,13 +695,15 @@ function trade.draw(state, screenW, screenH)
 		elseif prices.total == 0 then
 			theme.text(rightX, cy, 14, "UI", colors.warn, "Nothing listed. Lower the values or leave some mods out.")
 		else
-			theme.text(rightX, cy, 14, "UI BOLD", colors.text, string.format("%s listed. Cheapest first:", theme.number(prices.total)))
-			cy = cy + 22
-			local columnW = cardW / 2
+			theme.text(rightX, cy, 14, "UI BOLD", colors.text, string.format("%s listed. Cheapest first, and what each does to your build:", theme.number(prices.total)))
+			cy = cy + 24
 			for index, price in ipairs(prices.list) do
-				local column = (index - 1) % 2
-				local row = math.floor((index - 1) / 2)
-				theme.text(rightX + column * columnW, cy + row * 20, 14, "UI", colors.accentText, price)
+				-- Listings that don't fit are named, not cut: the rest are on the trade site.
+				if cy + 40 > dialogBottom then
+					theme.text(rightX, cy, 13, "UI", colors.muted, string.format("%d more cheap ones on the trade site.", #prices.list - index + 1))
+					break
+				end
+				cy = drawListing(state, buttons, index, price, rightX, cy, cardW)
 			end
 		end
 	end

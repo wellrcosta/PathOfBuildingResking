@@ -83,7 +83,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 29] = [
+const RESKIN_MODULES: [(&str, &str); 30] = [
     ("reskin.theme", include_str!("../reskin/theme.lua")),
     ("reskin.guide", include_str!("../reskin/guide.lua")),
     ("reskin.assumptions", include_str!("../reskin/assumptions.lua")),
@@ -104,6 +104,7 @@ const RESKIN_MODULES: [(&str, &str); 29] = [
     ("reskin.jewels", include_str!("../reskin/jewels.lua")),
     ("reskin.timeless", include_str!("../reskin/timeless.lua")),
     ("reskin.cluster_layout", include_str!("../reskin/cluster_layout.lua")),
+    ("reskin.trial", include_str!("../reskin/trial.lua")),
     ("reskin.framed", include_str!("../reskin/framed.lua")),
     ("reskin.sharing", include_str!("../reskin/sharing.lua")),
     ("reskin.poe2", include_str!("../reskin/poe2.lua")),

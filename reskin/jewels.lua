@@ -7,6 +7,7 @@ local ui = require("reskin.ui")
 local trade = require("reskin.trade")
 local timeless = require("reskin.timeless")
 local clusterLayout = require("reskin.cluster_layout")
+local trial = require("reskin.trial")
 local colors = theme.colors
 
 local jewels = { }
@@ -339,7 +340,22 @@ end
 
 -- Where the notables land decides the path: each option is a passive count (and, when you
 -- leave a notable out, the notables it can be) with the points it takes to reach yours.
-local function drawLayouts(info, choices, x, y, width)
+-- The jewel as an option would have it: its passive count, and the notable you don't use
+-- replaced by the first one that stays off the path.
+local function optionRaw(entry, info, choices, option)
+	local raw = entry.item:BuildRaw():gsub("Adds %d+ Passive Skills", "Adds " .. option.nodeCount .. " Passive Skills", 1)
+	if option.others and option.others[1] then
+		for _, notable in ipairs(info.notables) do
+			if not choices.notables[notable.name] then
+				raw = raw:gsub("1 Added Passive Skill is " .. notable.name:gsub("%p", "%%%0"), "1 Added Passive Skill is " .. option.others[1], 1)
+				break
+			end
+		end
+	end
+	return raw
+end
+
+local function drawLayouts(build, entry, info, choices, x, y, width)
 	local options = layoutOptions(info, choices)
 	local cx, inner = x + 20, width - 40
 	local textW = inner - 40
@@ -366,6 +382,15 @@ local function drawLayouts(info, choices, x, y, width)
 			ui.wrapped(cx + 34, cy + 24, 13, "UI", colors.muted, others, textW, 17)
 		end
 		clicks:add({ x = cx - 6, y = cy - 6, w = inner + 12, h = rowH + 10 }, function() choices.layout = index end)
+		-- Try the layout in the build: the jewel rewritten, your notables allocated again.
+		local tryW = theme.width(13, "UI", "Try") + 20
+		local bx = cx + inner - tryW
+		theme.box(bx, cy - 2, tryW, 24, clicks:hovered(bx, cy - 2, tryW, 24) and colors.track or colors.tile, "3D4B7A", 6)
+		theme.text(bx + 10, cy + 2, 13, "UI", colors.text, "Try")
+		clicks:add({ x = bx, y = cy - 2, w = tryW, h = 24 }, function()
+			local label = option.nodeCount .. " passives" .. (option.others and (", " .. option.others[1]) or "")
+			trial.clusterJewel(build, entry.item, entry.nodeId, optionRaw(entry, info, choices, option), wantedNotables(info, choices), label)
+		end)
 		cy = cy + rowH + 12
 	end
 	checkbox(cx, cy, choices.layout == false)
@@ -418,7 +443,7 @@ local function drawCluster(build, entry, x, y, width)
 			choices.extras[line] = not choices.extras[line]
 		end)
 	end
-	return drawLayouts(info, choices, x, cardTop + 56 + rows * ROW_HEIGHT + 16, width)
+	return drawLayouts(build, entry, info, choices, x, cardTop + 56 + rows * ROW_HEIGHT + 16, width)
 end
 
 local function tradeStateFor(entry)
@@ -444,7 +469,7 @@ local function listingNote(item)
 end
 
 -- describe(item): the finder's own line for a listing (a timeless seed and what it gives).
-local function drawPrices(tradeState, x, y, width, describe)
+local function drawPrices(tradeState, x, y, width, describe, try)
 	local prices = tradeState.prices
 	if not prices then
 		return y
@@ -464,16 +489,24 @@ local function drawPrices(tradeState, x, y, width, describe)
 		theme.text(x, y, 14, "UI BOLD", colors.accentText, price)
 		local item = prices.items and prices.items[index]
 		local note = describe and describe(item) or listingNote(item)
+		local action = try and try(item)
+		local tryW = action and theme.width(13, "UI", "Try") + 20 or 0
+		if action then
+			local bx = x + width - tryW
+			theme.box(bx, y - 3, tryW, 24, clicks:hovered(bx, y - 3, tryW, 24) and colors.track or colors.tile, "3D4B7A", 6)
+			theme.text(bx + 10, y + 1, 13, "UI", colors.text, "Try")
+			clicks:add({ x = bx, y = y - 3, w = tryW, h = 24 }, action)
+		end
 		if note then
-			y = y + ui.wrapped(x + 90, y, 13, "UI", colors.muted, note, width - 90, 17) + 4
+			y = y + math.max(ui.wrapped(x + 90, y, 13, "UI", colors.muted, note, width - 90 - tryW - 8, 17), 24) + 4
 		else
-			y = y + 20
+			y = y + 24
 		end
 	end
 	return y
 end
 
-local function drawSearchPanel(build, entry, query, missing, summary, x, y, width, height, needsStats, describe)
+local function drawSearchPanel(build, entry, query, missing, summary, x, y, width, height, needsStats, describe, try)
 	theme.rect(x, y, width, height, "131A33")
 	theme.rect(x, y, 1, height, colors.line)
 	local cx, inner = x + PAD, width - PAD * 2
@@ -515,7 +548,7 @@ local function drawSearchPanel(build, entry, query, missing, summary, x, y, widt
 		trade.search(tradeState, function(url) if url then Copy(url) end end)
 	end)
 	cy = cy + 56
-	drawPrices(tradeState, cx, cy, inner, describe)
+	drawPrices(tradeState, cx, cy, inner, describe, try)
 end
 
 local function listLabel(build, entry)
@@ -598,7 +631,7 @@ local function drawFinder(build, entry, viewport, mainX, mainW)
 	SetViewport(column.x, column.y, column.w, column.h)
 	clicks:at(column.x, column.y, column)
 	local top = 20 - state.scroll
-	local query, missing, summary, bottom, describe
+	local query, missing, summary, bottom, describe, try
 	if entry.kind == "cluster" then
 		local info = clusterInfo(build, entry)
 		local choices = choicesFor(entry, info)
@@ -608,14 +641,14 @@ local function drawFinder(build, entry, viewport, mainX, mainW)
 	else
 		local result = timeless.draw(build, entry, clicks, PAD, top, mainW - PAD * 2)
 		if result then
-			query, missing, summary, bottom, describe = result.query, result.missing or { }, result.summary, result.bottom, result.describe
+			query, missing, summary, bottom, describe, try = result.query, result.missing or { }, result.summary, result.bottom, result.describe, result.try
 		end
 	end
 	SetViewport()
 	clicks:at(0, 0, nil)
 	state.column, state.content = column, (bottom or top) - top + 40
 	if query then
-		drawSearchPanel(build, entry, query, missing, summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, entry.kind == "cluster", describe)
+		drawSearchPanel(build, entry, query, missing, summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, entry.kind == "cluster", describe, try)
 	end
 end
 
