@@ -840,8 +840,9 @@ mod tests {
             assert(release.isNewer("0.1.1", "0.1"))
             assert(not release.isNewer("v0.1.0", "0.1.0"))
             assert(not release.isNewer("v0.0.9", "0.1.0"))
-            local assets = { { name = "a.zip", browser_download_url = "u1" }, { name = "a.tar.gz", browser_download_url = "u2" } }
-            assert(release.findAsset(assets, "a.tar.gz") == "u2")
+            local assets = { { name = "a.zip", browser_download_url = "u1" }, { name = "a.tar.gz", browser_download_url = "u2", digest = "sha256:ab" } }
+            local url, digest = release.findAsset(assets, "a.tar.gz")
+            assert(url == "u2" and digest == "sha256:ab")
             assert(release.findAsset(assets, "b.tar.gz") == nil)
             assert(release.findAsset(assets, nil) == nil and release.findAsset(nil, "a.zip") == nil)
             "#,

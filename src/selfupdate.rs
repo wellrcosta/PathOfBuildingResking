@@ -12,6 +12,7 @@
 //! Other installs (Windows zip, AppImage, read-only folders) keep the notice linking the release.
 
 use std::io::{self, Read, Write};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -88,8 +89,9 @@ pub fn asset_name(tag: &str) -> Option<String> {
 }
 
 /// Starts downloading `url` in the background. Does nothing while a download runs or after it
-/// succeeded; retries after a failure.
-pub fn start(url: &str) -> Result<(), String> {
+/// succeeded; retries after a failure. `digest` ("sha256:<hex>", as GitHub lists it per asset)
+/// must match the download when given.
+pub fn start(url: &str, digest: Option<String>) -> Result<(), String> {
     if !url.starts_with(DOWNLOAD_PREFIX) {
         return Err(format!("not a release download: {url}"));
     }
@@ -108,7 +110,7 @@ pub fn start(url: &str) -> Result<(), String> {
     }
     let url = url.to_string();
     std::thread::spawn(move || {
-        let result = stage(&url, method, &staging).map_err(|e| e.to_string());
+        let result = stage(&url, digest.as_deref(), method, &staging).map_err(|e| e.to_string());
         let mut state = state();
         match result {
             Ok(path) => state.staged = Some(path),
@@ -118,12 +120,17 @@ pub fn start(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn stage(url: &str, method: Method, staging: &Path) -> io::Result<PathBuf> {
+fn stage(url: &str, digest: Option<&str>, method: Method, staging: &Path) -> io::Result<PathBuf> {
     let _ = std::fs::remove_dir_all(staging);
     std::fs::create_dir_all(staging)?;
     let file_name = url.rsplit('/').next().unwrap_or("update");
     let file = staging.join(file_name);
-    download(url, &file)?;
+    let sha256 = download(url, &file)?;
+    let expected = digest.and_then(|d| d.strip_prefix("sha256:"));
+    if expected.is_some_and(|expected| !expected.eq_ignore_ascii_case(&sha256)) {
+        let _ = std::fs::remove_dir_all(staging);
+        return Err(io::Error::other("download is corrupted (checksum mismatch)"));
+    }
     match method {
         Method::Installer => Ok(file),
         Method::Archive => {
@@ -136,18 +143,22 @@ fn stage(url: &str, method: Method, staging: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn download(url: &str, to: &Path) -> io::Result<()> {
+/// Saves `url` to `to`; returns the file's SHA-256 as lowercase hex.
+fn download(url: &str, to: &Path) -> io::Result<String> {
     let mut response = ureq::get(url).call().map_err(io::Error::other)?;
     state().total = response.body().content_length().unwrap_or(0);
     let mut reader = response.body_mut().with_config().limit(MAX_DOWNLOAD_BYTES).reader();
     let mut file = std::fs::File::create(to)?;
+    let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
-            return file.flush();
+            file.flush()?;
+            return Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect());
         }
         file.write_all(&buffer[..read])?;
+        hasher.update(&buffer[..read]);
         state().downloaded += read as u64;
     }
 }
@@ -171,12 +182,30 @@ pub fn apply_on_exit() {
     let relaunch = RELAUNCH.load(Ordering::Relaxed);
     let result = match method {
         Method::Installer => run_setup(&staged, relaunch),
-        Method::Archive => apply_archive(&staged, exe.parent().unwrap_or(Path::new(".")), app.game)
-            .and_then(|()| if relaunch { std::process::Command::new(&exe).spawn().map(drop) } else { Ok(()) }),
+        Method::Archive => {
+            let dir = exe.parent().unwrap_or(Path::new("."));
+            apply_archive(&staged, dir, app.game)
+                .and_then(|()| refresh_menu_entry(dir, app.name))
+                .and_then(|()| if relaunch { std::process::Command::new(&exe).spawn().map(drop) } else { Ok(()) })
+        }
     };
     if let Err(err) = result {
         eprintln!("app update failed: {err}");
     }
+}
+
+/// An install made by install.sh (in ~/.local/opt/<app>) gets its menu entry written again, as
+/// an update can change it (the icon came in 0.1.7). Elsewhere install.sh would copy the folder
+/// over that install, so it is left alone.
+fn refresh_menu_entry(dir: &Path, name: &str) -> io::Result<()> {
+    let Some(home) = dirs::home_dir() else { return Ok(()) };
+    let installed = home.join(".local/opt").join(name);
+    let same_dir = dir.canonicalize().ok().is_some_and(|d| installed.canonicalize().ok() == Some(d));
+    let script = dir.join("install.sh");
+    if !same_dir || !script.is_file() {
+        return Ok(());
+    }
+    std::process::Command::new("sh").arg(script).stdout(std::process::Stdio::null()).status().map(drop)
 }
 
 /// The setup closes nothing it needs (the app has exited) and starts the app when asked to

@@ -47,19 +47,20 @@ function release.check(currentVersion)
 		if type(data) == "table" and data.tag_name and data.html_url and release.isNewer(data.tag_name, currentVersion) then
 			state.version = data.tag_name
 			state.url = data.html_url
-			state.assetUrl = release.findAsset(data.assets, GetAppUpdateAsset and GetAppUpdateAsset(data.tag_name))
+			state.assetUrl, state.assetDigest = release.findAsset(data.assets, GetAppUpdateAsset and GetAppUpdateAsset(data.tag_name))
 		end
 	end)
 end
 
--- Download URL of the asset named `name` in a GitHub release's asset list.
+-- Download URL and digest ("sha256:...") of the asset named `name` in a GitHub release's
+-- asset list.
 function release.findAsset(assets, name)
 	if not name or type(assets) ~= "table" then
 		return nil
 	end
 	for _, asset in ipairs(assets) do
 		if asset.name == name then
-			return asset.browser_download_url
+			return asset.browser_download_url, asset.digest
 		end
 	end
 end
@@ -100,7 +101,7 @@ local function onNoticeClick()
 			Exit()
 		end
 	elseif state.assetUrl and status ~= "failed" then
-		local errMsg = StartAppUpdate(state.assetUrl)
+		local errMsg = StartAppUpdate(state.assetUrl, state.assetDigest)
 		state.downloading = not errMsg
 		if errMsg then
 			state.assetUrl = nil

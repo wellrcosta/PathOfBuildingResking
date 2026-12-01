@@ -334,7 +334,10 @@ pub fn register(lua: &Lua) -> Result<()> {
 
     g.set("GetHostVersion", lua.create_function(|_, ()| Ok(env!("CARGO_PKG_VERSION")))?)?;
     g.set("GetAppUpdateAsset", lua.create_function(|_, tag: String| Ok(crate::selfupdate::asset_name(&tag)))?)?;
-    g.set("StartAppUpdate", lua.create_function(|_, url: String| Ok(crate::selfupdate::start(&url).err()))?)?;
+    g.set(
+        "StartAppUpdate",
+        lua.create_function(|_, (url, digest): (String, Option<String>)| Ok(crate::selfupdate::start(&url, digest).err()))?,
+    )?;
     g.set("GetAppUpdateStatus", lua.create_function(|_, ()| Ok(crate::selfupdate::status()))?)?;
     g.set(
         "RequestAppUpdateRelaunch",
