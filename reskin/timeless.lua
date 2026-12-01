@@ -1,6 +1,7 @@
 -- Finding a timeless jewel on trade by what matters to the build. For each passive you have
--- allocated in the jewel's radius it shows what your seed turns it into and what that is
--- worth; you mark each one Must, Nice or Any. Every seed is checked with PoB's own timeless
+-- allocated that the jewel changes (in its radius; for Abyss jewels, the ones the seed picks)
+-- it shows what your seed turns it into and what that is worth; you mark each one Must, Nice
+-- or Any. Every seed is checked with PoB's own timeless
 -- jewel data (data.readLUT), and the best ones go to the trade site.
 
 local theme = require("reskin.theme")
@@ -13,14 +14,27 @@ local ROW_HEIGHT = 56
 local SEEDS_PER_FRAME = 1500
 local BATCH_ONE_CONQUEROR = 30
 local BATCH_ANY_CONQUEROR = 10
-local JEWEL_TYPE_BY_CONQUEROR = { vaal = 1, karui = 2, maraketh = 3, templar = 4, eternal = 5, kalguur = 6 }
+local JEWEL_TYPE_BY_CONQUEROR = {
+	vaal = 1, karui = 2, maraketh = 3, templar = 4, eternal = 5, kalguur = 6,
+	abyss_murderous = 7, abyss_searching = 8, abyss_hypnotic = 9, abyss_ghastly = 10, abyss_special = 11,
+}
+-- Abyss jewels (Tecrod ... Zorath) change passives chosen by the seed, not every one in a radius.
+local FIRST_ABYSS_TYPE = 7
+local ZORATH = 11
 local NEEDS = { "must", "nice", "any" }
+-- Rows: keystone first, then notables, then small passives.
+local KIND_ORDER = { Keystone = 1, Notable = 2 }
 local NEED_LABELS = { must = "Must", nice = "Nice", any = "Any" }
 
 local states = setmetatable({ }, { __mode = "k" })
 
--- What a seed turns a passive into, as a comparable key (and the legion node it names).
-local function resultOf(seed, nodeId, jewelType)
+-- An outcome is what a seed does to one passive: a comparable key (which legion node or
+-- additions) and the rolled values, in order.
+local UNCHANGED = { key = "none", rolls = { } }
+
+-- Classic timeless jewels: one passive at a time from PoB's LUT. Glorious Vanity rows also
+-- carry the rolls: after the node for a replacement, in the second half for additions.
+local function classicOutcome(seed, nodeId, jewelType)
 	local ok, tbl = pcall(data.readLUT, seed, nodeId, jewelType)
 	if not ok or not tbl or not tbl[1] then
 		return nil
@@ -28,19 +42,65 @@ local function resultOf(seed, nodeId, jewelType)
 	local legion = main.modes.BUILD.spec.tree.legion
 	local additions = data.timelessJewelAdditions
 	if jewelType == 1 and (#tbl == 6 or #tbl == 8) then
+		local half = #tbl / 2
 		local ids = { }
-		for index = 1, #tbl / 2 do
+		for index = 1, half do
 			local addition = legion.additions[tbl[index] + 1]
 			table.insert(ids, addition and addition.id or tostring(tbl[index]))
 		end
-		return "A:" .. table.concat(ids, ",")
+		return { key = "A:" .. table.concat(ids, ","), rolls = { unpack(tbl, half + 1) } }
 	end
+	local rolls = { unpack(tbl, 2) }
 	if tbl[1] >= additions then
 		local node = legion.nodes[tbl[1] + 1 - additions]
-		return node and ("R:" .. node.id)
+		return node and { key = "R:" .. node.id, rolls = rolls }
 	end
 	local addition = legion.additions[tbl[1] + 1]
-	return addition and ("A:" .. addition.id)
+	return addition and { key = "A:" .. addition.id, rolls = rolls }
+end
+
+local function abyssOutcome(modification)
+	local parts, rolls = { }, { }
+	for _, component in ipairs(modification) do
+		table.insert(parts, component.type .. ":" .. component.id)
+		for _, roll in ipairs(component.rolls) do
+			table.insert(rolls, roll)
+		end
+	end
+	return { key = table.concat(parts, ","), rolls = rolls }
+end
+
+-- Every passive one Abyss seed changes, for this jewel's socket (and Zorath's path). The last
+-- seed is kept, as a scan asks for several passives of the same seed in a row.
+local function abyssChanges(info, seed)
+	if info.cachedSeed ~= seed then
+		local ok, changes = pcall(data.readAbyssJewelLUT, seed, info.socketId, info.jewelType, info.path, info.ascendancy)
+		info.cachedSeed, info.cachedChanges = seed, ok and changes or { }
+	end
+	return info.cachedChanges
+end
+
+local function outcomeOf(info, seed, nodeId)
+	if info.jewelType >= FIRST_ABYSS_TYPE then
+		local modification = abyssChanges(info, seed)[nodeId]
+		return modification and abyssOutcome(modification) or UNCHANGED
+	end
+	return classicOutcome(seed, nodeId, info.jewelType)
+end
+
+-- The same change with every roll at least as big. Sizes are compared because "reduced"
+-- rolls are stored negative. Bigger is better for every stat that rolls: in PoB's legion data
+-- the only variable "reduced" stats are upsides (enemies' crit chance, curses on you).
+local function sameOrBetter(outcome, wanted)
+	if not outcome or outcome.key ~= wanted.key then
+		return false
+	end
+	for index, roll in ipairs(wanted.rolls) do
+		if math.abs(outcome.rolls[index] or 0) < math.abs(roll) then
+			return false
+		end
+	end
+	return true
 end
 
 local function conquerorName(item, seed)
@@ -72,9 +132,7 @@ local function worthOf(build, node)
 		return false
 	end
 	local function loss(key, fallback)
-		local before = theme.finite(base[key] or (fallback and base[fallback]))
-		local after = theme.finite(output[key] or (fallback and output[fallback]))
-		return before > 0 and 1 - after / before or 0
+		return theme.loss(base[key] or (fallback and base[fallback]), output[key] or (fallback and output[fallback]))
 	end
 	return { damage = loss("CombinedDPS", "TotalDPS"), defense = loss("TotalEHP") }
 end
@@ -101,26 +159,54 @@ local function analyse(build, entry)
 	if not jewelType then
 		return { unsupported = true }
 	end
-	local socket = build.spec.nodes[entry.nodeId]
-	local inRadius = socket and socket.nodesInRadius and item.jewelRadiusIndex and socket.nodesInRadius[item.jewelRadiusIndex] or { }
 	local info = {
 		item = item, jewelType = jewelType, seed = conqueredBy.id,
 		conqueror = conquerorName(item, conqueredBy.id), passives = { },
 	}
-	for nodeId in pairs(inRadius) do
+	local function addPassive(nodeId, outcome)
 		local original = build.spec.tree.nodes[nodeId]
 		local current = build.spec.nodes[nodeId]
-		if build.spec.allocNodes[nodeId] and original and (original.type == "Notable" or original.type == "Keystone") then
-			table.insert(info.passives, {
-				id = nodeId, original = original.dn, keystone = original.type == "Keystone", node = current,
-				becomes = current.dn .. (current.sd and #current.sd > 0 and (": " .. table.concat(current.sd, " / ")) or ""),
-				key = original.type == "Notable" and resultOf(conqueredBy.id, nodeId, jewelType) or nil,
-			})
+		local stats = { }
+		for _, line in ipairs(current.sd or { }) do
+			if line:match("%S") then
+				table.insert(stats, line)
+			end
+		end
+		table.insert(info.passives, {
+			id = nodeId, original = original.dn, keystone = original.type == "Keystone", kind = original.type, node = current,
+			becomes = current.dn .. (#stats > 0 and (": " .. table.concat(stats, " / ")) or ""),
+			outcome = outcome,
+		})
+	end
+	if jewelType >= FIRST_ABYSS_TYPE then
+		-- The allocated passives your seed changes; Zorath also follows your path to the class start.
+		info.socketId = entry.nodeId
+		info.path = jewelType == ZORATH and build.spec:GetShortestPathToClassStart(entry.nodeId) or nil
+		info.ascendancy = jewelType == ZORATH and build.spec.curAscendClassName or nil
+		for nodeId, modification in pairs(abyssChanges(info, conqueredBy.id)) do
+			if build.spec.allocNodes[nodeId] and build.spec.tree.nodes[nodeId] and build.spec.nodes[nodeId] then
+				addPassive(nodeId, abyssOutcome(modification))
+			end
+		end
+	else
+		local socket = build.spec.nodes[entry.nodeId]
+		local inRadius = socket and socket.nodesInRadius and item.jewelRadiusIndex and socket.nodesInRadius[item.jewelRadiusIndex] or { }
+		-- Glorious Vanity also gives every small passive a seed-dependent stat; the others
+		-- change small passives the same way for every seed.
+		local withSmall = jewelType == 1
+		for nodeId in pairs(inRadius) do
+			local original = build.spec.tree.nodes[nodeId]
+			local kind = original and original.type
+			local listed = kind == "Notable" or kind == "Keystone" or (withSmall and kind == "Normal")
+			if build.spec.allocNodes[nodeId] and listed then
+				addPassive(nodeId, kind ~= "Keystone" and classicOutcome(conqueredBy.id, nodeId, jewelType) or nil)
+			end
 		end
 	end
 	table.sort(info.passives, function(a, b)
-		if a.keystone ~= b.keystone then
-			return a.keystone
+		local rankA, rankB = KIND_ORDER[a.kind] or 3, KIND_ORDER[b.kind] or 3
+		if rankA ~= rankB then
+			return rankA < rankB
 		end
 		return a.original < b.original
 	end)
@@ -147,16 +233,28 @@ local function signature(info, needs)
 	return table.concat(parts, ";")
 end
 
--- Checks a slice of seeds per frame: a seed fits when every Must passive gives the same
--- result as yours; its score is how many Nice ones also do.
+-- First seed, last seed and the step between them. Elegant Hubris seeds are multiples of 20
+-- (PoB's tables store them divided); Abyss tables give their own step.
+local function seedRange(info)
+	local jewelType = info.jewelType
+	local seedMin, seedMax = data.timelessJewelSeedMin[jewelType], data.timelessJewelSeedMax[jewelType]
+	if jewelType == 5 then
+		return seedMin * 20, seedMax * 20, 20
+	elseif jewelType >= FIRST_ABYSS_TYPE then
+		local lut = data.timelessJewelLUTs[jewelType]
+		return seedMin, seedMax, lut and lut.seedIncrement or 1
+	end
+	return seedMin, seedMax, 1
+end
+
+-- Checks a slice of seeds per frame: a seed fits when every Must passive gets the same change
+-- as yours with rolls at least as big; its score is how many Nice ones also do.
 local function scan(state)
 	local info = state.info
-	local seedMin = data.timelessJewelSeedMin[info.jewelType]
-	local seedMax = data.timelessJewelSeedMax[info.jewelType]
-	local step = info.jewelType == 5 and 20 or 1
+	local first, last, step = seedRange(info)
 	local wanted = signature(info, state.needs)
 	if state.scanFor ~= wanted then
-		state.scanFor, state.cursor, state.results, state.done, state.batch = wanted, seedMin * step, { }, false, 1
+		state.scanFor, state.cursor, state.results, state.done, state.batch = wanted, first, { }, false, 1
 	end
 	if state.done then
 		return
@@ -164,17 +262,17 @@ local function scan(state)
 	local must, nice = { }, { }
 	for _, passive in ipairs(info.passives) do
 		local need = state.needs[passive.id]
-		if passive.key and need == "must" then
+		if passive.outcome and need == "must" then
 			table.insert(must, passive)
-		elseif passive.key and need == "nice" then
+		elseif passive.outcome and need == "nice" then
 			table.insert(nice, passive)
 		end
 	end
-	local last = math.min(seedMax * step, state.cursor + (SEEDS_PER_FRAME - 1) * step)
-	for seed = state.cursor, last, step do
+	local sliceEnd = math.min(last, state.cursor + (SEEDS_PER_FRAME - 1) * step)
+	for seed = state.cursor, sliceEnd, step do
 		local fits = true
 		for _, passive in ipairs(must) do
-			if resultOf(seed, passive.id, info.jewelType) ~= passive.key then
+			if not sameOrBetter(outcomeOf(info, seed, passive.id), passive.outcome) then
 				fits = false
 				break
 			end
@@ -182,16 +280,16 @@ local function scan(state)
 		if fits then
 			local score = 0
 			for _, passive in ipairs(nice) do
-				if resultOf(seed, passive.id, info.jewelType) == passive.key then
+				if sameOrBetter(outcomeOf(info, seed, passive.id), passive.outcome) then
 					score = score + 1
 				end
 			end
 			table.insert(state.results, { seed = seed, score = score })
 		end
 	end
-	state.cursor = last + step
-	state.progress = (state.cursor - seedMin * step) / ((seedMax - seedMin) * step + step)
-	if state.cursor > seedMax * step then
+	state.cursor = sliceEnd + step
+	state.progress = (state.cursor - first) / (last - first + step)
+	if state.cursor > last then
 		state.done = true
 		table.sort(state.results, function(a, b)
 			if a.score ~= b.score then
@@ -361,11 +459,12 @@ function timeless.draw(build, entry, clicks, x, y, width)
 		summary = string.format("%s, %s, seeds %d to %d of %d (best first).", entry.item.title or entry.item.name,
 			conquerors > 1 and "any conqueror" or (info.conqueror or "your conqueror"), first, last, #state.results)
 	end
-	return { query = search, summary = summary }
+	return { query = search, summary = summary, bottom = cy }
 end
 
 -- Exposed for tests and dev scripts.
-timeless.resultOf = resultOf
+timeless.outcomeOf = outcomeOf
+timeless.sameOrBetter = sameOrBetter
 timeless.analyse = analyse
 function timeless.state(item)
 	return states[item]

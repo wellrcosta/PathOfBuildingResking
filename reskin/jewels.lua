@@ -13,6 +13,7 @@ local jewels = { }
 local PAD = 20
 local LIST_WIDTH = 300
 local SEARCH_WIDTH = 340
+local SCROLL_STEP = 60
 local ROW_HEIGHT = 52
 local NOTABLE_PREFIX = "^1 Added Passive Skill is (.+)$"
 local SOCKETS_LINE = "^(%d+) Added Passive Skills? %a+ a? ?Jewel Sockets?$"
@@ -28,7 +29,8 @@ local RARITY_COLORS = { RARE = "FFE04D", UNIQUE = "F0A868", MAGIC = "9DAEFF", RE
 local function kindOf(item)
 	if item.clusterJewel then
 		return "cluster"
-	elseif item.baseName == "Timeless Jewel" then
+	-- Classic timeless jewels and the Abyss ones (on eye jewel bases) all conquer passives.
+	elseif item.baseName == "Timeless Jewel" or (item.jewelData and item.jewelData.conqueredBy) then
 		return "timeless"
 	end
 	return "other"
@@ -95,9 +97,7 @@ local function worthOf(build, node)
 		return nil
 	end
 	local function loss(key, fallback)
-		local before = theme.finite(base[key] or (fallback and base[fallback]))
-		local after = theme.finite(output[key] or (fallback and output[fallback]))
-		return before > 0 and 1 - after / before or 0
+		return theme.loss(base[key] or (fallback and base[fallback]), output[key] or (fallback and output[fallback]))
 	end
 	return { damage = loss("CombinedDPS", "TotalDPS"), defense = loss("TotalEHP") }
 end
@@ -479,6 +479,37 @@ function jewels.open(build, nodeId, findOnTrade)
 	trade.fetchStats()
 end
 
+-- A cluster or timeless finder: its column scrolls (long passive lists), the search panel
+-- on the right stays put.
+local function drawFinder(build, entry, viewport, mainX, mainW)
+	if state.scrollFor ~= entry.item then
+		state.scrollFor, state.scroll = entry.item, 0
+	end
+	local column = { x = mainX, y = viewport.y, w = mainW, h = viewport.height }
+	SetViewport(column.x, column.y, column.w, column.h)
+	clicks:at(column.x, column.y, column)
+	local top = 20 - state.scroll
+	local query, missing, summary, bottom
+	if entry.kind == "cluster" then
+		local info = clusterInfo(build, entry)
+		local choices = choicesFor(entry, info)
+		bottom = drawCluster(build, entry, PAD, top, mainW - PAD * 2)
+		query, missing = jewels.clusterQuery(info, choices)
+		summary = jewels.clusterSummary(info, choices)
+	else
+		local result = timeless.draw(build, entry, clicks, PAD, top, mainW - PAD * 2)
+		if result then
+			query, missing, summary, bottom = result.query, result.missing or { }, result.summary, result.bottom
+		end
+	end
+	SetViewport()
+	clicks:at(0, 0, nil)
+	state.column, state.content = column, (bottom or top) - top + 40
+	if query then
+		drawSearchPanel(build, entry, query, missing, summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, entry.kind == "cluster")
+	end
+end
+
 function jewels.draw(build, viewport)
 	clicks:reset()
 	local list = jewels.collect(build)
@@ -492,17 +523,8 @@ function jewels.draw(build, viewport)
 	local mainW = viewport.width - LIST_WIDTH - SEARCH_WIDTH
 	if not entry then
 		theme.text(mainX + PAD, viewport.y + 24, 16, "UI BOLD", colors.text, "No jewels in your tree")
-	elseif entry.kind == "cluster" then
-		local info = clusterInfo(build, entry)
-		local choices = choicesFor(entry, info)
-		drawCluster(build, entry, mainX + PAD, viewport.y + 20, mainW - PAD * 2)
-		local query, missing = jewels.clusterQuery(info, choices)
-		drawSearchPanel(build, entry, query, missing, jewels.clusterSummary(info, choices), mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height, true)
-	elseif entry.kind == "timeless" then
-		local result = timeless.draw(build, entry, clicks, mainX + PAD, viewport.y + 20, mainW - PAD * 2)
-		if result then
-			drawSearchPanel(build, entry, result.query, result.missing or { }, result.summary, mainX + mainW, viewport.y, SEARCH_WIDTH, viewport.height)
-		end
+	elseif entry.kind == "cluster" or entry.kind == "timeless" then
+		drawFinder(build, entry, viewport, mainX, mainW)
 	else
 		theme.text(mainX + PAD, viewport.y + 24, 16, "UI BOLD", colors.text, entry.item.title or entry.item.name)
 		theme.text(mainX + PAD, viewport.y + 52, 14, "UI", colors.muted, "Searched like gear: its mods, ranked by what your build loses without them.")
@@ -516,9 +538,16 @@ function jewels.draw(build, viewport)
 end
 
 function jewels.input(inputEvents)
+	local cursorX, cursorY = GetCursorPos()
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
 			if clicks:click() then
+				inputEvents[id] = nil
+			end
+		elseif event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
+			if state.column and ui.inside(state.column, cursorX, cursorY) then
+				local maxScroll = math.max(0, (state.content or 0) - state.column.h)
+				state.scroll = math.max(0, math.min(state.scroll + (event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP), maxScroll))
 				inputEvents[id] = nil
 			end
 		end
