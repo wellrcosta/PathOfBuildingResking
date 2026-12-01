@@ -2,6 +2,7 @@
 -- updater). Checks GitHub's latest release once per launch and, when it is newer than this
 -- build, shows a small clickable notice in the bottom-left corner that opens the release page.
 
+local dkjson = require("dkjson")
 local theme = require("reskin.theme")
 local colors = theme.colors
 
