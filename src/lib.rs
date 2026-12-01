@@ -808,6 +808,7 @@ mod tests {
         }
         lua.load(
             r#"
+            package.loaded.dkjson = {}
             local release = require("reskin.release")
             assert(release.isNewer("v0.2.0", "0.1.0"))
             assert(release.isNewer("v0.10.0", "0.9.3"), "numeric, not text order")
