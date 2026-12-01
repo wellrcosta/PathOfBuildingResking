@@ -437,7 +437,8 @@ local function resistSegments(output)
 		segment(string.format("%d", output.FireResist), "FireResist", colors.fire),
 		segment(string.format("%d", output.ColdResist or 0), "ColdResist", colors.cold),
 		segment(string.format("%d", output.LightningResist or 0), "LightningResist", colors.lightning),
-		segment(string.format("%d", output.ChaosResist or 0), "ChaosResist", colors.chaos),
+		-- Chaos Inoculation: the resistance number is meaningless, the build takes no chaos damage.
+		segment(output.ChaosMaximumHitTaken == math.huge and "immune" or string.format("%d", output.ChaosResist or 0), "ChaosResist", colors.chaos),
 	})
 end
 

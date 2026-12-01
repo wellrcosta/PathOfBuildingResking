@@ -14,6 +14,10 @@ local PAD = 24
 local MAX_NOTABLES_MEASURED = 30
 local MIN_GAIN = 0.01
 
+local function chaosText(value)
+	return value == math.huge and "immune" or theme.percent(value)
+end
+
 local function metrics(output)
 	return {
 		damage = output.CombinedDPS or output.TotalDPS or 0,
@@ -353,8 +357,9 @@ function guide.analyze(build, entry)
 			mine = (mineOutput.FireResist or 0) >= 75 and (mineOutput.ColdResist or 0) >= 75 and (mineOutput.LightningResist or 0) >= 75,
 			theirs = (guideOutput.FireResist or 0) >= 75 and (guideOutput.ColdResist or 0) >= 75 and (guideOutput.LightningResist or 0) >= 75,
 			-- Chaos isn't part of "capped" (most builds leave it below the cap) but matters a lot.
-			myChaos = mineOutput.ChaosResist or 0,
-			theirChaos = guideOutput.ChaosResist or 0,
+			-- Chaos Inoculation (immune) counts as above any resistance.
+			myChaos = mineOutput.ChaosMaximumHitTaken == math.huge and math.huge or mineOutput.ChaosResist or 0,
+			theirChaos = guideOutput.ChaosMaximumHitTaken == math.huge and math.huge or guideOutput.ChaosResist or 0,
 		},
 		rows = rows,
 		gems = gems,
@@ -569,7 +574,7 @@ function guide.draw(state, viewport, scroll)
 		theme.text(rx + 20, cy + 42, 34, "UI BOLD", colors.text, analysis.resists.mine and "Capped" or "Not capped")
 		local resists = analysis.resists
 		theme.text(rx + 20, cy + 82, 13, "UI", resists.myChaos < resists.theirChaos and colors.bad or colors.muted,
-			string.format("Chaos: yours %s, the guide's %s", theme.percent(resists.myChaos), theme.percent(resists.theirChaos)))
+			string.format("Chaos: yours %s, the guide's %s", chaosText(resists.myChaos), chaosText(resists.theirChaos)))
 		local same = analysis.resists.mine == analysis.resists.theirs
 		theme.text(rx + 20, cy + 104, 13, "UI BOLD", analysis.resists.mine and colors.good or colors.bad, analysis.resists.mine and (same and "same as the guide" or "better than the guide") or "fix these first")
 		cy = cy + 152

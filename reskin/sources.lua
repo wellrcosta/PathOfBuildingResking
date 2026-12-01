@@ -314,14 +314,14 @@ local BUILDERS = {
 	CritChance = critChance,
 	CritMultiplier = function(build)
 		local output = build.calcsTab.mainOutput
-		local value = output.CritMultiplier and string.format("x%.2f", output.CritMultiplier) or "-"
+		local value = (output.CritMultiplier or 0) > 0 and string.format("x%.2f", output.CritMultiplier) or "can't crit"
 		return increasedAndBase(build, { "CritMultiplier" }, "Crit multiplier", value, true)
 	end,
 	MinionDamage = function(build) return damage(build, "minion") end,
 	MinionCritChance = function(build) return critChance(build, "minion") end,
 	MinionCritMultiplier = function(build)
 		local output = outputOf(build, "minion")
-		local value = output.CritMultiplier and string.format("x%.2f", output.CritMultiplier) or "-"
+		local value = (output.CritMultiplier or 0) > 0 and string.format("x%.2f", output.CritMultiplier) or "can't crit"
 		return increasedAndBase(build, { "CritMultiplier" }, "Minion crit multiplier", value, true, "minion")
 	end,
 	FireResist = function(build) return resistance(build, "Fire") end,

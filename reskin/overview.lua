@@ -191,12 +191,13 @@ local function insights(output, info)
 	local cost, regen = output.ManaPerSecondCost or 0, output.ManaRegenRecovery or 0
 	if cost > regen and cost > 0 then
 		local pool = output.ManaUnreserved or 0
-		local seconds = pool / (cost - regen)
+		local seconds = math.floor(pool / (cost - regen) + 0.5)
+		local duration = seconds < 1 and "less than a second" or seconds == 1 and "about 1 second" or ("about " .. seconds .. " seconds")
 		table.insert(list, {
 			kind = "warn",
 			title = "Using your skill drains mana",
-			text = string.format("You spend %s mana per second and regenerate %s. With %s free mana you can keep going for about %d seconds.",
-				theme.number(cost), theme.number(regen), theme.number(pool), math.floor(seconds + 0.5)),
+			text = string.format("You spend %s mana per second and regenerate %s. With %s free mana you can keep going for %s.",
+				theme.number(cost), theme.number(regen), theme.number(pool), duration),
 		})
 	end
 	if info.chaosInoculation then
@@ -317,7 +318,7 @@ function overview.model(output, info)
 				{ label = "average hit", key = key("Damage"), value = theme.number(positive(source.AverageHit) or source.AverageDamage) },
 				{ label = (subject and info.minionIsAttack or not subject and info.isAttack) and "attacks per second" or "casts per second", key = key("Damage"), value = source.Speed and string.format("%.2f", source.Speed) or "-" },
 				{ label = "crit chance", key = key("CritChance"), value = theme.percent(source.CritChance) },
-				{ label = "crit multiplier", key = key("CritMultiplier"), value = source.CritMultiplier and string.format("x%.2f", source.CritMultiplier) or "-" },
+				{ label = "crit multiplier", key = key("CritMultiplier"), value = positive(source.CritMultiplier) and string.format("x%.2f", source.CritMultiplier) or "can't crit" },
 			},
 			assumptions = info.assumptions or { },
 			withoutBuffs = info.withoutBuffs,

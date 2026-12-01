@@ -112,7 +112,10 @@ function loadouts.drawButton(build, x, y, w, h)
 	theme.box(x, y, w, h, (hovered or state.open) and colors.track or colors.tile, state.open and colors.accent or "3D4B7A", 6)
 	local label = (exact and "" or "Tree: ") .. name
 	ui.fitted(x + 8, y + 3, 14, "UI", colors.text, label, w - 30)
-	theme.text(x + w - 10, y + 3, 14, "UI", colors.muted, "v", "RIGHT_X")
+	-- A down triangle, as on the dropdowns next to it.
+	local ax, ay = x + w - 18, y + h / 2 - 3
+	theme.fill(colors.muted)
+	DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
 	clicks:add({ x = x, y = y, w = w, h = h }, function()
 		state.open = not state.open
 		state.scroll = 0
