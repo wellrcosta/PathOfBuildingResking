@@ -30,10 +30,16 @@ function assumptions.label(varData, value)
 		return label
 	end
 	if varData.type == "list" then
-		for _, item in ipairs(varData.list or { }) do
+		local list = varData.list or { }
+		for _, item in ipairs(list) do
 			if item.val == value then
 				return label .. ": " .. StripEscapes(tostring(item.label))
 			end
+		end
+		-- A value PoB no longer lists (from an older version): PoB shows its default.
+		local default = list[varData.defaultIndex or 1]
+		if default then
+			return label .. ": " .. StripEscapes(tostring(default.label))
 		end
 	end
 	return label .. ": " .. tostring(value)

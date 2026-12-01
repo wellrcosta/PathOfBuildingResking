@@ -2,6 +2,7 @@
 -- the reskin's frame: a header that says what the tab is for, and some room around it.
 
 local theme = require("reskin.theme")
+local notes = require("reskin.notes")
 local colors = theme.colors
 
 local framed = { }
@@ -12,7 +13,7 @@ local HEADER = 96
 local HEADERS = {
 	NOTES = {
 		title = "Notes",
-		text = "Anything you want to remember about this build, saved with it. The colour buttons insert PoB's colour codes for the selected text.",
+		text = "What the build's author (or you) wrote about it: levelling steps, regexes, buy lists. Saved with the build.",
 	},
 	PARTY = {
 		title = "Party",
@@ -22,17 +23,27 @@ local HEADERS = {
 
 local TAB_FIELDS = { NOTES = "notesTab", PARTY = "partyTab" }
 
-local function contentArea(viewport)
+local NOTES_TOOLBAR = 44
+
+function framed.contentArea(viewport)
 	return { x = viewport.x + PAD, y = viewport.y + HEADER, width = viewport.width - PAD * 2, height = viewport.height - HEADER - PAD }
 end
 
 function framed.setup(build, viewportFunc)
-	for _, field in pairs(TAB_FIELDS) do
+	for view, field in pairs(TAB_FIELDS) do
 		local tab = build[field]
 		if tab then
 			local classDraw = getmetatable(tab).Draw
 			tab.Draw = function(self, _, inputEvents)
-				return classDraw(self, contentArea(viewportFunc()), inputEvents)
+				local area = framed.contentArea(viewportFunc())
+				if view == "NOTES" then
+					-- Notes open in the reskin's reader (reskin/notes.lua); PoB's editor on request.
+					if not notes.editing() then
+						return
+					end
+					area.y, area.height = area.y + NOTES_TOOLBAR, area.height - NOTES_TOOLBAR
+				end
+				return classDraw(self, area, inputEvents)
 			end
 		end
 	end

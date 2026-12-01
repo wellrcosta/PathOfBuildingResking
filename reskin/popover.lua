@@ -3,6 +3,7 @@
 -- while the cursor is on it, and clicking a line goes to that item, passive or gem.
 
 local theme = require("reskin.theme")
+local focus = require("reskin.focus")
 local sources = require("reskin.sources")
 local colors = theme.colors
 
@@ -40,6 +41,19 @@ local function explanation(build, key)
 	return entry.value
 end
 
+-- The socket group and gem that grant a skill id (supports included), active groups first.
+local function gemWithSkill(build, skillId)
+	for _, group in ipairs(build.skillsTab.socketGroupList) do
+		for _, gem in ipairs(group.gemList) do
+			local effect = gem.grantedEffect or (gem.gemData and gem.gemData.grantedEffect)
+			if gem.enabled and effect and effect.id == skillId then
+				return { group = group, gem = gem }
+			end
+		end
+	end
+end
+
+-- Goes to where a number comes from, and marks it there (reskin/focus.lua).
 function popover.go(build, target)
 	if not target then
 		return
@@ -49,6 +63,14 @@ function popover.go(build, target)
 	if node and node.x and build.treeTab then
 		build.treeTab.jumpToNode = true
 		build.treeTab.jumpToX, build.treeTab.jumpToY = node.x, node.y
+		focus.set("node", node)
+	elseif target.slotName then
+		focus.set("item", target.slotName)
+	elseif target.skillId then
+		local found = gemWithSkill(build, target.skillId)
+		if found then
+			focus.set("gem", found)
+		end
 	end
 end
 

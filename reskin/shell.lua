@@ -4,6 +4,7 @@
 
 local theme = require("reskin.theme")
 local popover = require("reskin.popover")
+local loadouts = require("reskin.loadouts")
 local colors = theme.colors
 
 local shell = { }
@@ -36,26 +37,31 @@ local NAV_ITEMS = {
 local TAB_FIELDS = { "importTab", "notesTab", "partyTab", "configTab", "treeTab", "skillsTab", "itemsTab", "calcsTab", "compareTab" }
 local SIDEBAR_BUTTONS = { "modeImport", "modeNotes", "modeConfig", "modeTree", "modeSkills", "modeItems", "modeCalcs", "modeParty", "modeCompare" }
 
-local state = { panelHidden = false, statsPanelOpen = false, buttons = { }, afterBuild = false, toastPending = false, toastSeen = false }
+local state = { panelHidden = false, widePanelOpen = false, buttons = { }, afterBuild = false, toastPending = false, toastSeen = false }
 local OFFSCREEN = -4000
 
--- The panel starts collapsed on Stats, which needs the width; elsewhere it follows the
+-- The panel starts collapsed on screens that need the width (Stats, and PoB's own Items
+-- screen, whose item editor overlaps its lists when narrower); elsewhere it follows the
 -- user's choice.
-local function isStats()
+local function needsWidth()
 	local build = main.modes and main.modes.BUILD
-	return main.mode == "BUILD" and build and build.viewMode == "CALCS"
+	if main.mode ~= "BUILD" or not build then
+		return false
+	end
+	-- Required here: the Items view pulls in trade and JSON, which the shell otherwise doesn't need.
+	return build.viewMode == "CALCS" or (build.viewMode == "ITEMS" and require("reskin.items").isClassic())
 end
 
 local function panelHidden()
-	if isStats() then
-		return not state.statsPanelOpen
+	if needsWidth() then
+		return not state.widePanelOpen
 	end
 	return state.panelHidden
 end
 
 local function setPanelHidden(hidden)
-	if isStats() then
-		state.statsPanelOpen = not hidden
+	if needsWidth() then
+		state.widePanelOpen = not hidden
 	else
 		state.panelHidden = hidden
 	end
@@ -223,6 +229,15 @@ local function layoutTopBar(build)
 			c[name].height = rowH
 		end
 	end
+	-- PoB's loadout dropdown only lists fully matching loadouts: the reskin's picker takes
+	-- its place (and its anchor, which the level controls follow).
+	c.buildLoadouts.width = 220
+	c.buildLoadouts.Draw = function(control)
+		local x, y = control:GetPos()
+		local w, h = control:GetSize()
+		loadouts.drawButton(build, x, y, w, h)
+	end
+	c.buildLoadouts.IsMouseOver = function() return false end
 	c.levelScalingButton:SetAnchor("LEFT", c.buildLoadouts, "RIGHT", 16, 0)
 	c.characterLevel.width = 124
 end
@@ -247,7 +262,9 @@ local function layoutPanel(build)
 		c.mainSkillMinion.width = PANEL_CONTROL_WIDTH - 122
 	end
 	c.statBox.shown = false
-	c.warnings.shown = false
+	-- PoB shows its warnings again after every calculation (at the old stat list's bottom):
+	-- the panel has its own line for them instead.
+	c.warnings.Draw = function() end
 end
 
 -- Tabs draw into the shell's viewport, whatever buildMode:OnFrame passes them.
@@ -283,6 +300,7 @@ end
 
 -- Clicks on the shell's own buttons (tabs, hide/show) are handled and consumed here.
 function shell.input(inputEvents)
+	loadouts.input(inputEvents)
 	local cursorX, cursorY = GetCursorPos()
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
@@ -451,6 +469,28 @@ local function drawRail(x, y)
 	addButton(x + 8, y + 12, 28, 28, function() setPanelHidden(false) end)
 end
 
+local function warningCount(build)
+	local count = 0
+	for _ in pairs(build.controls.warnings.lines or { }) do
+		count = count + 1
+	end
+	return count
+end
+
+-- PoB's warnings (too many points, missing anoints...), explained on the Overview.
+local function drawWarnings(build, x, y, width)
+	local count = warningCount(build)
+	if count == 0 or not main.showWarnings then
+		return
+	end
+	local label = count == 1 and "1 warning" or (count .. " warnings")
+	local link = build.viewMode == "OVERVIEW" and "explained on the left" or "see Overview >"
+	theme.box(x, y, width, 34, "2E2410", colors.warn, 8)
+	theme.text(x + 12, y + 9, 14, "UI BOLD", colors.warn, label)
+	theme.text(x + width - 12, y + 9, 13, "UI", colors.muted, link, "RIGHT_X")
+	addButton(x, y, width, 34, function() build.viewMode = "OVERVIEW" end)
+end
+
 local function drawPanel(build)
 	local width = shell.panelWidth()
 	local x, y = main.screenW - width, HEADER_HEIGHT
@@ -475,12 +515,14 @@ local function drawPanel(build)
 		theme.rect(x + PANEL_PAD, rowY + 26, inner, 1, "222C4D")
 		rowY = rowY + 34
 	end
+	drawWarnings(build, x + PANEL_PAD, rowY + 4, inner)
 end
 
 function shell.draw(build)
 	state.buttons = { }
 	drawHeader(build)
 	drawPanel(build)
+	loadouts.drawMenu(build)
 	SetDrawLayer(5, 0)
 	state.afterBuild = true
 end

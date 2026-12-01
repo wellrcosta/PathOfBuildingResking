@@ -33,6 +33,7 @@ local buildMode = main.modes.BUILD
 local assumptions = require("reskin.assumptions")
 require("reskin.sidebar").apply(buildMode)
 require("reskin.poe2").patchWarnings(buildMode)
+require("reskin.buildlist").apply()
 
 local shell = require("reskin.shell")
 local popover = require("reskin.popover")
@@ -43,6 +44,8 @@ local assumptionsView = require("reskin.assumptions_tab")
 local framed = require("reskin.framed")
 local mainskill = require("reskin.mainskill")
 local sharing = require("reskin.sharing")
+local focus = require("reskin.focus")
+local notes = require("reskin.notes")
 shell.installChromeFilter()
 shell.attachAppControls()
 local SCROLL_STEP = 60
@@ -186,9 +189,10 @@ local function reportError(context, err)
 	end
 end
 
-local function openTrade(build, slotName)
+-- The trade search for a slot: for its equipped item, or for another one (a guide's).
+local function openTrade(build, slotName, otherItem)
 	local slot = build.itemsTab.slots[slotName]
-	local item = slot and build.itemsTab.items[slot.selItemId]
+	local item = otherItem or (slot and build.itemsTab.items[slot.selItemId])
 	if not item then
 		return
 	end
@@ -232,10 +236,11 @@ local function handleInput(inputEvents)
 			local step = event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP
 			scroll = math.max(0, math.min(scroll + step, contentHeight - viewport.height))
 			inputEvents[id] = nil
-		elseif event.type == "KeyDown" and event.key == "LEFTBUTTON" then
+		elseif event.type == "KeyDown" and (event.key == "LEFTBUTTON" or event.key == "RIGHTBUTTON") then
+			local field = event.key == "LEFTBUTTON" and "onClick" or "onRightClick"
 			for _, button in ipairs(buttons) do
-				if button.onClick and hit(button, cursorX, cursorY) then
-					button.onClick()
+				if button[field] and hit(button, cursorX, cursorY) then
+					button[field]()
 					inputEvents[id] = nil
 					break
 				end
@@ -248,7 +253,7 @@ end
 local guideState
 
 local function newGuideState(build)
-	local state = { focus = "damage" }
+	local state = { }
 	local function setEntry(entry, label)
 		state.entry, state.label, state.analysis = entry, label, nil
 		state.message, state.messageIsError = nil, nil
@@ -291,6 +296,23 @@ local function newGuideState(build)
 		if row.action == "copyAssumptions" then
 			guide.copyAssumptions(build, row)
 			state.analysis = nil
+		elseif row.action == "applySkillChange" then
+			require("reskin.guide_compare").applyForGood(build, row.change)
+			state.analysis = nil
+		elseif row.action == "tradeGuideItem" then
+			openTrade(build, row.slotName, row.item)
+		elseif row.action == "equipGuideItem" then
+			guide.equipItem(build, row.slotName, row.item)
+			state.analysis = nil
+		elseif row.action == "showNodes" then
+			focus.setTreeMarks({ missing = row.nodes or { }, extra = row.extraNodes or { } })
+			-- Centred on the missing notable worth the most (or any missing point).
+			local first = row.missing and row.missing[1] and row.missing[1].node or (row.nodes or { })[1]
+			if first and first.x then
+				build.treeTab.jumpToNode = true
+				build.treeTab.jumpToX, build.treeTab.jumpToY = first.x, first.y
+			end
+			build.viewMode = "TREE"
 		elseif row.action == "useMainSkill" then
 			build.mainSocketGroup = row.socketGroup
 			build.modFlag = true
@@ -333,6 +355,7 @@ function buildMode:Init(...)
 	scroll = 0
 	shell.setup(self)
 	stats.setup(self)
+	focus.setupTree(self)
 	itemsView.setup(self, { findOnTrade = function(slotName) openTrade(self, slotName) end }, shell.viewport)
 	skillsView.setup(self, shell.viewport)
 	assumptionsView.setup(self, shell.viewport, { withoutBuffs = damageWithoutBuffs })
@@ -373,6 +396,13 @@ end
 
 local function drawGuide(build)
 	refreshGuide(build)
+	-- Skill changes are measured only while their section is open: one calculation per frame.
+	if guideState.analysis and guideState.section == "skills" then
+		local ok, err = pcall(require("reskin.guide_compare").measureNext, build, guideState.analysis.skillGroups, guideState.analysis.gainOver)
+		if not ok then
+			reportError("Guide", err)
+		end
+	end
 	if build.compareTab and #(build.compareTab.compareEntries or { }) > 0 and not guideState.onUseCompareTab then
 		guideState = newGuideState(build)
 	end
@@ -507,7 +537,9 @@ local originalOnFrame = buildMode.OnFrame
 function buildMode:OnFrame(inputEvents)
 	if self.reskinOpenOverview then
 		self.reskinOpenOverview = nil
-		self.viewMode = "OVERVIEW"
+		-- The build list's "Import a build" opens a new build on Import / Export.
+		self.viewMode = main.reskinNextView or "OVERVIEW"
+		main.reskinNextView = nil
 	end
 	popover.beginFrame()
 	if dialog then
@@ -525,12 +557,17 @@ function buildMode:OnFrame(inputEvents)
 			assumptionsView.input(self, inputEvents)
 		elseif self.viewMode == "IMPORT" then
 			sharing.input(self, inputEvents)
+		elseif self.viewMode == "NOTES" then
+			notes.input(inputEvents)
 		elseif self.viewMode == "ITEMS" then
 			itemsView.input(self, inputEvents)
 			if itemsView.isClassic() then
 				handleItemsInput(inputEvents)
 			end
 		end
+	end
+	if self.viewMode == "TREE" then
+		focus.treeInput(inputEvents)
 	end
 	originalOnFrame(self, inputEvents)
 	shell.draw(self)
@@ -540,6 +577,13 @@ function buildMode:OnFrame(inputEvents)
 	end
 	if framed.handles(view) then
 		framed.draw(view, tabViewport())
+		if view == "NOTES" then
+			local ok, err = pcall(notes.draw, self, framed.contentArea(tabViewport()))
+			if not ok then
+				SetViewport()
+				reportError("Notes", err)
+			end
+		end
 	elseif view == "IMPORT" then
 		local ok, err = pcall(sharing.draw, self, tabViewport())
 		if not ok then

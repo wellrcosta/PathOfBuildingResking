@@ -6,15 +6,17 @@
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local jewels = require("reskin.jewels")
+local focus = require("reskin.focus")
 local colors = theme.colors
 
 local items = { }
 
 local PAD = 20
 local DETAIL_WIDTH = 400
-local CARD_HEIGHT = 96
-local SMALL_CARD_HEIGHT = 64
-local GAP = 12
+local CARD_HEIGHT = 68
+local SMALL_CARD_HEIGHT = 56
+local ICON_SIZE = 40
+local GAP = 10
 local BACK_BAR = 44
 local SCROLL_STEP = 60
 local MAX_SWAPS = 6
@@ -46,7 +48,39 @@ local IMPACT_STATS = {
 	{ "Int", "Intelligence", "flat" },
 }
 
+-- PoB's own slot icons (Assets/icon_*.png). PoE2 ships fewer of them: a missing one is skipped.
+local TYPE_ICONS = {
+	Bow = "icon_bow",
+	Quiver = "icon_quiver",
+	Shield = "icon_shield",
+	Flask = "icon_flask",
+	Tincture = "icon_flask",
+	Jewel = "icon_jewel",
+}
+local SLOT_ICONS = {
+	["Weapon 1"] = "icon_weapon",
+	["Weapon 2"] = "icon_weapon_2",
+	Helmet = "icon_helmet",
+	["Body Armour"] = "icon_body_armour",
+	Gloves = "icon_gloves",
+	Boots = "icon_boots",
+	Amulet = "icon_amulet",
+	Belt = "icon_belt",
+	["Ring 1"] = "icon_ring_left",
+	["Ring 2"] = "icon_ring_right",
+	["Ring 3"] = "icon_ring",
+	Flask = "icon_flask",
+	Jewel = "icon_jewel",
+}
+
+local ATTRIBUTES = {
+	{ key = "Str", req = "strMod", label = "Strength", short = "Str" },
+	{ key = "Dex", req = "dexMod", label = "Dexterity", short = "Dex" },
+	{ key = "Int", req = "intMod", label = "Intelligence", short = "Int" },
+}
+
 local state = { }
+local iconCache = { }
 
 local inside = ui.inside
 local clicks = ui.clicks()
@@ -163,28 +197,82 @@ local function lossText(impact)
 	return string.format("-%d%% %s", math.floor(biggest * 100 + 0.5), label), colors.bad
 end
 
-local function drawCard(itemsTab, slot, x, y, w, h, impacts)
+local function loadIcon(file)
+	if iconCache[file] == nil then
+		-- The working directory is PoB's script folder, where its Assets live.
+		local path = "Assets/" .. file .. ".png"
+		local probe = io.open(path, "rb")
+		iconCache[file] = false
+		if probe then
+			probe:close()
+			local handle = NewImageHandle()
+			handle:Load(path)
+			iconCache[file] = handle
+		end
+	end
+	return iconCache[file] or nil
+end
+
+local function iconFor(slot, item)
+	local file = item and TYPE_ICONS[item.type]
+	if not file then
+		local name = slot.slotName:gsub(" Swap$", "")
+		file = SLOT_ICONS[name] or SLOT_ICONS[(name:gsub(" %d+$", ""))]
+	end
+	return file and loadIcon(file)
+end
+
+local function drawIcon(slot, item, x, y, size)
+	theme.rect(x, y, size, size, "0E1428", 8)
+	local icon = iconFor(slot, item)
+	if icon then
+		SetDrawColor(1, 1, 1, item and 1 or 0.35)
+		DrawImage(icon, x + 2, y + 2, size - 4, size - 4)
+	elseif item then
+		-- No PoB icon for this slot (some PoE2 slots): a dot in the item's rarity color.
+		theme.rect(x + size / 2 - 6, y + size / 2 - 6, 12, 12, RARITY_COLORS[item.rarity] or colors.text, 6)
+	end
+end
+
+local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	local item = itemsTab.items[slot.selItemId]
 	local selected = state.selected == slot.slotName
-	local fill = selected and colors.tile or hovered(x, y, w, h) and "1A2443" or colors.panel
+	local isHovered = hovered(x, y, w, h)
+	local fill = selected and colors.tile or isHovered and "1A2443" or colors.panel
 	theme.box(x, y, w, h, fill, selected and colors.accent or colors.line, 10)
-	theme.text(x + 14, y + 10, 12, "UI", colors.faint, slot.label or slot.slotName)
+	local iconSize = math.min(ICON_SIZE, h - 16)
+	drawIcon(slot, item, x + 10, y + (h - iconSize) / 2, iconSize)
+	local tx = x + 18 + iconSize
+	local textW = w - (tx - x) - 12
 	if not item then
-		theme.text(x + 14, y + 30, 14, "UI", colors.faint, "Empty")
+		theme.text(tx, y + h / 2 - 9, 16, "UI", colors.faint, fit(16, "UI", "Empty " .. (slot.label or slot.slotName), textW))
 	else
-		theme.text(x + 14, y + 28, 15, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, fit(15, "UI BOLD", itemName(item), w - 28))
-		local base = item.baseName or ""
-		local abyss = abyssalJewels(itemsTab, slot)
-		if #abyss > 0 then
-			base = base .. " · abyss: " .. table.concat(abyss, ", ")
-		end
-		if h > SMALL_CARD_HEIGHT then
-			theme.text(x + 14, y + 48, 13, "UI", colors.muted, fit(13, "UI", base, w - 28))
-		end
 		local loss, lossColor = lossText(impacts[slot.slotName])
-		if loss and h > SMALL_CARD_HEIGHT then
-			theme.text(x + 14, y + h - 26, 14, "UI BOLD", lossColor, loss)
+		local lossW = loss and theme.width(14, "UI BOLD", loss) + 10 or 0
+		local twoLines = h > SMALL_CARD_HEIGHT
+		local nameY = twoLines and y + 13 or y + h / 2 - 9
+		theme.text(tx, nameY, 16, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, fit(16, "UI BOLD", itemName(item), textW - (twoLines and 0 or lossW)))
+		local secondY = twoLines and y + h - 28 or nameY + 1
+		if twoLines then
+			local base = subtitle or item.baseName or ""
+			local abyss = abyssalJewels(itemsTab, slot)
+			if #abyss > 0 then
+				base = base .. " · abyss: " .. table.concat(abyss, ", ")
+			end
+			theme.text(tx, secondY, 14, "UI", colors.muted, fit(14, "UI", base, textW - lossW))
 		end
+		if loss then
+			theme.text(x + w - 12, secondY, 14, "UI BOLD", lossColor, loss, "RIGHT_X")
+		end
+		if isHovered then
+			state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
+		end
+	end
+	if focus.get("item") == slot.slotName then
+		if focus.first("item-scroll") then
+			state.scroll = math.max(0, state.scroll + y - 60)
+		end
+		focus.outline(x, y, w, h)
 	end
 	addButton({ x = x, y = y, w = w, h = h }, function()
 		state.selected = slot.slotName
@@ -192,44 +280,71 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts)
 	end)
 end
 
-local function drawCardGrid(itemsTab, title, slots, x, y, width, columns, height, impacts)
+local function drawCardGrid(itemsTab, title, slots, x, y, width, columns, height, impacts, subtitles)
 	if #slots == 0 then
 		return y
 	end
-	theme.text(x, y, 16, "UI BOLD", colors.text, title)
+	theme.text(x, y, 17, "UI BOLD", colors.text, title)
 	y = y + 30
 	local cardW = (width - GAP * (columns - 1)) / columns
 	for index, slot in ipairs(slots) do
 		local column = (index - 1) % columns
 		local row = math.floor((index - 1) / columns)
-		drawCard(itemsTab, slot, x + column * (cardW + GAP), y + row * (height + GAP), cardW, height, impacts)
+		drawCard(itemsTab, slot, x + column * (cardW + GAP), y + row * (height + GAP), cardW, height, impacts, subtitles and subtitles[index])
 	end
 	local rows = math.ceil(#slots / columns)
 	return y + rows * (height + GAP) + 16
 end
 
--- Tree jewels: a summary; their own search comes with the jewel finders.
-local function drawJewels(itemsTab, x, y, width)
-	local names = { }
-	for _, slot in pairs(itemsTab.sockets) do
-		local jewel = not slot.inactive and itemsTab.items[slot.selItemId]
-		if jewel then
-			table.insert(names, itemName(jewel))
-		end
+local JEWEL_KINDS = { cluster = "Cluster jewel", timeless = "Timeless jewel" }
+
+-- Jewels socketed in the passive tree, as cards like the gear (same order as the jewel finder).
+local function jewelSlots(build)
+	local slots, subtitles = { }, { }
+	for _, entry in ipairs(jewels.collect(build)) do
+		local slot = build.itemsTab.sockets[entry.nodeId]
+		table.insert(slots, slot)
+		table.insert(subtitles, JEWEL_KINDS[entry.kind] or entry.item.baseName)
 	end
-	if #names == 0 then
+	return slots, subtitles
+end
+
+local function drawJewels(build, slots, subtitles, x, y, width, columns, impacts)
+	if #slots == 0 then
 		return y
 	end
-	table.sort(names)
-	theme.box(x, y, width, 56, colors.panel, colors.line, 10)
-	theme.text(x + 16, y + 10, 15, "UI BOLD", colors.text, "Jewels in your tree")
-	local list = #names .. " jewels: " .. table.concat(names, ", ", 1, math.min(5, #names)) .. (#names > 5 and (" and " .. (#names - 5) .. " more") or "")
-	local buttonW = ui.buttonWidth("Find jewels on trade")
-	theme.text(x + 16, y + 32, 13, "UI", colors.muted, ui.fit(13, "UI", list, width - buttonW - 48))
-	ui.button(clicks, x + width - buttonW - 12, y + 12, "Find jewels on trade", true, function()
-		jewels.open(state.build)
+	local label = "Find jewels on trade"
+	ui.button(clicks, x + width - ui.buttonWidth(label), y - 6, label, false, function()
+		jewels.open(state.build, nil, state.actions.findOnTrade)
 	end)
-	return y + 56 + 16
+	return drawCardGrid(build.itemsTab, "Jewels in your tree", slots, x, y, width, columns, CARD_HEIGHT, impacts, subtitles)
+end
+
+-- False when the build ignores attribute requirements, or replaces them (Omniscience).
+local function requirementsApply(build)
+	local env = build.calcsTab.mainEnv
+	local output = build.calcsTab.mainOutput or { }
+	return not (env and env.modDB:Flag(nil, "IgnoreAttributeRequirements")) and not output.ReqOmni
+end
+
+-- Your attributes against the highest requirement of your gear and gems, as PoB's sidebar has it.
+local function drawAttributes(build, x, y, width)
+	local output = build.calcsTab.mainOutput or { }
+	theme.box(x, y, width, 40, colors.panel, colors.line, 10)
+	theme.text(x + 14, y + 11, 15, "UI BOLD", colors.text, "Attributes")
+	if not requirementsApply(build) then
+		theme.text(x + width - 14, y + 11, 14, "UI", colors.faint, "Your build ignores attribute requirements", "RIGHT_X")
+	end
+	local cx = x + 120
+	for _, attribute in ipairs(ATTRIBUTES) do
+		local have = math.floor(theme.finite(output[attribute.key]))
+		local need = math.floor(theme.finite(output["Req" .. attribute.key]))
+		local short = need > have
+		local text = string.format("%s %d", attribute.label, have) .. (need > 0 and string.format(" / %d needed", need) or "")
+		theme.text(cx, y + 11, 15, "UI", short and colors.bad or colors.muted, text)
+		cx = cx + theme.width(15, "UI", text) + 28
+	end
+	return y + 40 + 18
 end
 
 -- Toolbar ----------------------------------------------------------------------------------
@@ -382,6 +497,76 @@ local function drawMods(item, x, y, width)
 	return y
 end
 
+local DEFENCE_PROPERTIES = {
+	{ "Armour", "Armour" },
+	{ "Evasion", "Evasion" },
+	{ "EnergyShield", "Energy shield" },
+	{ "Ward", "Ward" },
+	{ "BlockChance", "Block chance", "%d%%" },
+}
+local WEAPON_PROPERTIES = {
+	{ "PhysicalDPS", "Physical DPS", "%.1f" },
+	{ "ElementalDPS", "Elemental DPS", "%.1f" },
+	{ "ChaosDPS", "Chaos DPS", "%.1f" },
+	{ "TotalDPS", "Total DPS", "%.1f" },
+	{ "AttackRate", "Attacks per second", "%.2f" },
+	{ "CritChance", "Critical strike chance", "%.2f%%" },
+}
+
+local function propertyRows(item)
+	local rows = { }
+	local function add(data, list)
+		for _, property in ipairs(data and list or { }) do
+			local value = data[property[1]]
+			if type(value) == "number" and value > 0 then
+				table.insert(rows, { property[2], string.format(property[3] or "%d", value) })
+			end
+		end
+	end
+	add(item.armourData, DEFENCE_PROPERTIES)
+	add(item.weaponData and item.weaponData[1], WEAPON_PROPERTIES)
+	return rows
+end
+
+-- "Requires level 68, 155 Str": a requirement your build does not meet is red.
+local function requirementText(build, item)
+	local requirements = item.requirements or { }
+	local output = build.calcsTab.mainOutput or { }
+	local checkAttributes = requirementsApply(build)
+	local parts = { }
+	if (requirements.level or 0) > 1 then
+		local short = requirements.level > (build.characterLevel or 100)
+		table.insert(parts, theme.esc(short and colors.bad or colors.text) .. "level " .. requirements.level)
+	end
+	for _, attribute in ipairs(ATTRIBUTES) do
+		local need = requirements[attribute.req] or 0
+		if need > 0 then
+			local short = checkAttributes and need > theme.finite(output[attribute.key])
+			table.insert(parts, theme.esc(short and colors.bad or colors.text) .. need .. " " .. attribute.short)
+		end
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return theme.esc(colors.muted) .. "Requires " .. table.concat(parts, theme.esc(colors.muted) .. ", ")
+end
+
+local function drawProperties(build, item, x, y, width)
+	for _, row in ipairs(propertyRows(item)) do
+		theme.text(x, y, 14, "UI", colors.muted, row[1])
+		theme.text(x + width, y, 14, "UI BOLD", colors.text, row[2], "RIGHT_X")
+		y = y + 21
+	end
+	local requires = requirementText(build, item)
+	if requires then
+		for _, line in ipairs(theme.wrap(14, "UI", requires, width)) do
+			theme.text(x, y, 14, "UI", colors.muted, line)
+			y = y + 21
+		end
+	end
+	return y + 10
+end
+
 local function drawSockets(item, x, y)
 	if not item.sockets or #item.sockets == 0 then
 		return y
@@ -438,11 +623,20 @@ local function drawSwaps(itemsTab, slot, x, y, width)
 	return y + 10
 end
 
+-- Cluster and timeless jewels have their own finder; everything else uses the trade search.
+local function findBetter(build, slot, item)
+	if slot.nodeId and (item.clusterJewel or item.baseName == "Timeless Jewel") then
+		jewels.open(build, slot.nodeId, state.actions.findOnTrade)
+	else
+		state.actions.findOnTrade(slot.slotName)
+	end
+end
+
 local function drawActions(build, slot, item, x, y)
 	local cx = x
 	local itemsTab = build.itemsTab
 	local actions = {
-		{ "Find a better one on trade", function() state.actions.findOnTrade(slot.slotName) end, primary = true },
+		{ "Find a better one on trade", function() findBetter(build, slot, item) end, primary = true },
 		{ "Edit", function() itemsTab.controls.itemList:OnSelClick(0, item.id, true); openClassic() end },
 		{ "Copy", function() Copy(item:BuildRaw():gsub("\n", "\r\n")) end },
 		{ "Unequip", function() equip(itemsTab, slot, 0) end },
@@ -469,7 +663,7 @@ local function drawDetailContent(build, width)
 		return cy + 60
 	end
 	local item = itemsTab.items[slot.selItemId]
-	theme.text(cx, cy, 13, "UI", colors.faint, slot.label or slot.slotName)
+	theme.text(cx, cy, 13, "UI", colors.faint, slot.nodeId and "Jewel in your tree" or slot.label or slot.slotName)
 	if not item then
 		theme.text(cx, cy + 20, 22, "UI BOLD", colors.faint, "Empty")
 		return drawSwaps(itemsTab, slot, cx, cy + 64, inner)
@@ -477,7 +671,7 @@ local function drawDetailContent(build, width)
 	theme.text(cx, cy + 18, 24, "UI DISPLAY", RARITY_COLORS[item.rarity] or colors.text, itemName(item))
 	local info = (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or "") .. ((item.quality or 0) > 0 and ("  ·  quality " .. item.quality .. "%") or "")
 	theme.text(cx, cy + 50, 13, "UI", colors.muted, info)
-	cy = cy + 80
+	cy = drawProperties(build, item, cx, cy + 78, inner) + 6
 	local lines = impactOf(build, slot.slotName)
 	if #lines > 0 then
 		theme.box(cx - 4, cy - 6, inner + 8, 34 + #lines * 22, colors.panel, colors.line, 10)
@@ -526,9 +720,30 @@ local function countItems(itemsTab)
 	return count
 end
 
+-- PoB's full item tooltip (properties, requirements, mods, what equipping it changes) on hover.
+local function drawHoverTooltip(build)
+	local hover = state.hover
+	if not hover or state.setMenuOpen then
+		return
+	end
+	state.tooltip = state.tooltip or theme.newControl("Tooltip")
+	if state.tooltip:CheckForUpdate(hover.item, build.outputRevision, IsKeyDown("SHIFT")) then
+		build.itemsTab:AddItemTooltip(state.tooltip, hover.item, hover.slot)
+	end
+	SetDrawLayer(5, 100)
+	state.tooltip:Draw(hover.x, hover.y, hover.w, hover.h, main.viewPort)
+	SetDrawLayer(1, 1)
+end
+
 function items.draw(build, viewport, gearImpact)
 	if state.build ~= build then
 		return
+	end
+	-- Arriving from "where this number comes from": show that slot's card and details.
+	local focused = focus.get("item")
+	if focused and focus.first("item-select") then
+		state.selected, state.detailScroll, state.classic = focused, 0, false
+		jewels.close()
 	end
 	if jewels.isOpen() then
 		jewels.draw(build, viewport)
@@ -546,10 +761,14 @@ function items.draw(build, viewport, gearImpact)
 	theme.rect(viewport.x, viewport.y, viewport.width, viewport.height, colors.ground)
 	local mainW = viewport.width - DETAIL_WIDTH
 	local groups = slotGroups(itemsTab)
+	local jewelList, jewelSubtitles = jewelSlots(build)
 	state.selected = state.selected or (groups.gear[1] and groups.gear[1].slotName)
+	-- Measured a few per frame, gear first.
 	local names = { }
-	for _, slot in ipairs(groups.gear) do
-		table.insert(names, slot.slotName)
+	for _, list in ipairs({ groups.gear, groups.flasks, groups.charms, groups.other, jewelList }) do
+		for _, slot in ipairs(list) do
+			table.insert(names, slot.slotName)
+		end
 	end
 	local impacts = gearImpact(build, names)
 	local x = viewport.x + PAD
@@ -560,19 +779,22 @@ function items.draw(build, viewport, gearImpact)
 	local listRect = { x = viewport.x, y = listTop, w = mainW, h = viewport.y + viewport.height - listTop }
 	SetViewport(listRect.x, listRect.y, listRect.w, listRect.h)
 	drawingIn(listRect.x, listRect.y, listRect)
-	local columns = width >= 820 and 4 or 3
+	state.hover = nil
+	local columns = width >= 1000 and 4 or width >= 700 and 3 or 2
 	local ly = 4 - state.scroll
+	ly = drawAttributes(build, PAD, ly, width)
 	ly = drawCardGrid(itemsTab, "Equipped", groups.gear, PAD, ly, width, columns, CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Flasks", groups.flasks, PAD, ly, width, 5, SMALL_CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Charms", groups.charms, PAD, ly, width, 5, SMALL_CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, 4, SMALL_CARD_HEIGHT, impacts)
-	ly = drawJewels(itemsTab, PAD, ly, width)
+	ly = drawCardGrid(itemsTab, "Flasks", groups.flasks, PAD, ly, width, columns, CARD_HEIGHT, impacts)
+	ly = drawCardGrid(itemsTab, "Charms", groups.charms, PAD, ly, width, columns, CARD_HEIGHT, impacts)
+	ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, columns, SMALL_CARD_HEIGHT, impacts)
+	ly = drawJewels(build, jewelList, jewelSubtitles, PAD, ly, width, columns, impacts)
 	drawingIn(0, 0, nil)
 	SetViewport()
 	state.listRect = listRect
 	state.listContent = ly + state.scroll
 	drawDetail(build, viewport.x + mainW, viewport.y, DETAIL_WIDTH, viewport.height)
 	drawItemSetMenu(itemsTab, x, viewport.y + 52)
+	drawHoverTooltip(build)
 	SetDrawLayer(5, 0)
 end
 
@@ -611,9 +833,10 @@ function items.input(build, inputEvents)
 end
 
 -- Dev aid for POB_DEV_SCRIPT checks.
-function items.debugSelect(slotName, classic)
+function items.debugSelect(slotName, classic, scroll)
 	state.selected = slotName
 	state.classic = classic or false
+	state.scroll = scroll or 0
 end
 
 return items

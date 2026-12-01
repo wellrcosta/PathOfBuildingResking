@@ -115,19 +115,21 @@ Same code for PoE1 and PoE2, on top of unmodified PoB:
 - **Stats** tab (`reskin/stats.lua`, replaces PoB's Calcs layout): every section and row PoB
   calculates, one section at a time, with search across all of them. Click a number for PoB's
   full breakdown (formula and every table of modifiers, slots and damage types); click a
-  modifier to go to its item, passive or gem. The panel on the right starts collapsed here.
+  modifier to go to its item, passive or gem, marked there for a few seconds (`reskin/focus.lua`). The panel on the right starts collapsed here.
 - **Items** tab (`reskin/items.lua`): equipped gear as cards with what each item is worth,
   the selected item's mods and what you lose without it, swaps with your other items, trade
   search. Paste, craft, unique and rare lists and the item editor open PoB's own Items screen
   ("Back to equipped items" returns).
-- **Skills** tab (`reskin/skills.lua`): skill groups by what they do (damage, buffs and auras,
-  curses, minions, movement), and for the selected group gem level and quality steppers, on/off,
-  and what each gem is worth (measured by switching it off, one gem per frame). Adding, removing
-  or changing gems opens PoB's own skill editor.
-- **Assumptions** tab (`reskin/assumptions_tab.lua`, PoB's Configuration): the buffs, charges
-  and enemy conditions the numbers assume, grouped, each with how much it changes damage or
-  defense and quick on/off; other changed settings below. "All settings" (and "Change" on an
-  option) opens PoB's own screen, filtered to that option.
+- **Skills** tab (`reskin/skills.lua`): skill groups on the left, under the item they are
+  socketed in with its sockets and links (PoE1) or by what they do (PoE2), and PoB's own group
+  editor on the right (gem names, level, quality, on/off, slot or weapon set), with what each
+  gem is worth next to it (measured by switching it off, one gem per frame). PoB's full screen
+  (skill sets, gem options) is one click away.
+- **Assumptions** tab (`reskin/assumptions_tab.lua`, PoB's Configuration): PoB's own settings
+  screen (bandit, pantheon, skill options, combat, enemy, map mods, config sets) on the left;
+  on the right, the buffs, charges and enemy conditions the numbers assume, grouped, each with
+  how much it changes damage or defense and quick on/off, then the other changed settings.
+  Clicking a name filters PoB's screen to that option.
 - **Jewel search** (Items > "Find jewels on trade"; `reskin/jewels.lua`, `reskin/timeless.lua`):
   - Cluster jewels: the enchant, the notables you allocated (often 2 of 3, so the third can be
     anything), the sockets you fill and the passive count, each notable with what it is worth.
@@ -138,6 +140,11 @@ Same code for PoE1 and PoE2, on top of unmodified PoB:
 - **Import / Export** tab (`reskin/sharing.lua`): copy the build code or share a link (every
   site PoB can upload to), paste a code or link and open it as a new build, over this one or as
   a comparison (through PoB's own import), and PoB's character import one click away.
+- **Build list** (`reskin/buildlist.lua`): PoB's first screen as one column with a title,
+  bigger controls, and "Import a build" (a new build opened on Import / Export).
+- **Loadouts** (`reskin/loadouts.lua`): the top bar picker lists every step a build has (its
+  trees, item, skill and config sets, by name), not only the ones PoB can match fully;
+  picking one switches every part that has a set by that name.
 - **Notes** and **Party** keep PoB's screen inside the new frame, with a header saying what
   they are for (`reskin/framed.lua`).
 - **PoE2 layer** (`reskin/poe2.lua`): PoE2 skills aren't socketed in items, so a skill group
@@ -154,10 +161,12 @@ Same code for PoE1 and PoE2, on top of unmodified PoB:
 - **Overview** tab: damage (with what it assumes and the damage without those buffs), defense
   (biggest hit per type), plain-language warnings, resources, gear with what each item is worth
   (hover a row for PoB's item tooltip). "Copy summary" puts a text summary on the clipboard.
-- **Guide** tab: compare with a guide build (code, pobb.in / poe.ninja link, a saved build or
-  the Compare tab's build); each difference (assumptions, item slots, passive tree, main skill)
-  is measured on your build, ranked by damage or defense. Hover an item row for the guide's
-  item, compared with yours.
+- **Guide** tab (`reskin/guide.lua`, `reskin/guide_compare.lua`): compare with a guide build
+  (code, pobb.in / poe.ninja link, a saved build or the Compare tab's build). "Biggest gaps"
+  ranks each difference measured on your build; then side by side: every item slot (yours
+  and the guide's, with PoB's tooltips and what the guide's item changes), the notables and
+  keystones one has and the other doesn't (marked on the tree on request), the guide's skill
+  groups gem by gem, and every setting that differs.
 - **Trade search** (Overview gear card, or the search button next to each slot on the Items
   tab): mods ranked by what your build loses without them, per-mod minimums, prices checked
   in the app, or open the search on pathofexile.com.

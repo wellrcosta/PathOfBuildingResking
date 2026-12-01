@@ -1,11 +1,13 @@
--- The Skills tab: skill groups sorted by what they do (damage, buffs, minions...), and an
--- editor for the selected group: gem levels and quality, on/off, and what each gem is worth
--- to your damage and defense. Adding, removing or changing gems opens PoB's own editor.
+-- The Skills tab: the skill groups on the left (PoE1: under the item they are socketed in;
+-- PoE2: by what they do), and PoB's own group editor on the right (gem names, levels, quality,
+-- on/off, count, slot), with what each gem is worth to your damage and defense next to it.
+-- PoB's full screen (skill sets, gem options) is one click away.
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local sources = require("reskin.sources")
 local poe2 = require("reskin.poe2")
+local focus = require("reskin.focus")
 local colors = theme.colors
 
 local skills = { }
@@ -13,9 +15,10 @@ local skills = { }
 local PAD = 20
 local LIST_WIDTH = 360
 local BACK_BAR = 44
-local ROW_HEIGHT = 34
+local HEADER_HEIGHT = 112
 local SCROLL_STEP = 60
 
+-- PoE2 list sections.
 local ROLES = {
 	{ id = "damage", title = "Damage" },
 	{ id = "buffs", title = "Buffs and auras" },
@@ -32,20 +35,88 @@ local ROLE_TAGS = {
 	{ "movement", { "movement", "travel", "blink" } },
 }
 local SOCKET_COLORS = { R = "FF6B6B", G = "5FD38A", B = "6FA8FF", W = colors.text, A = colors.faint }
+local RARITY_COLORS = { RARE = "FFE04D", UNIQUE = "F0A868", RELIC = "7FE0A8", MAGIC = "9DAEFF" }
 
 local clicks = ui.clicks()
 local state = { }
+
+-- PoB's editor ----------------------------------------------------------------------------
+-- PoB draws its whole Skills screen: its group list, gem options and skill set picker on the
+-- left, the selected group's editor to the right of them. In the compact layout the reskin's
+-- list replaces PoB's: those controls are hidden and the editor moves to the top left.
+
+local function anchoredTo(control, target)
+	local other = control.anchor and control.anchor.other
+	for _ = 1, 30 do
+		if not other then
+			return false
+		elseif other == target then
+			return true
+		end
+		other = other.anchor and other.anchor.other
+	end
+	return false
+end
+
+-- Hides, outside PoB's full screen, every control that isn't part of the group editor. Gem
+-- rows are created as groups grow, so new controls are wrapped as they appear.
+local function hideListControls(skillsTab)
+	for _, control in pairs(skillsTab.controls) do
+		if not control.reskinWrapped and control ~= skillsTab.controls.groupList and control ~= skillsTab.controls.scrollBarH then
+			control.reskinWrapped = true
+			if not anchoredTo(control, skillsTab.anchorGroupDetail) then
+				local shown = control.shown
+				control.shown = function(self)
+					if not state.classic then
+						return false
+					end
+					if type(shown) == "function" then
+						return shown(self)
+					end
+					return shown ~= false
+				end
+			end
+		end
+	end
+end
+
+-- PoB's group list stays (the editor is anchored to it) but, in the compact layout, takes no
+-- space, draws nothing and takes no clicks. Its class methods are shadowed on the instance
+-- only in that layout: PoB's own Draw calls its parent's through the instance, so wrapping
+-- it would recurse.
+local function noDraw() end
+local function noMouse() return false end
+
+local function wrapGroupList(skillsTab)
+	local groupList = skillsTab.controls.groupList
+	local x, y, width = groupList.x, groupList.y, groupList.width
+	state.placeGroupList = function()
+		if state.classic then
+			groupList.x, groupList.y, groupList.width = x, y, width
+			groupList.Draw, groupList.IsMouseOver = nil, nil
+		else
+			groupList.x, groupList.y, groupList.width = 0, 0, 0
+			groupList.Draw, groupList.IsMouseOver = noDraw, noMouse
+		end
+	end
+end
 
 function skills.setup(build, viewportFunc)
 	local skillsTab = build.skillsTab
 	local classDraw = getmetatable(skillsTab).Draw
 	state = { build = build, classic = false, scroll = 0, worth = { } }
+	wrapGroupList(skillsTab)
 	skillsTab.Draw = function(self, _, inputEvents)
+		local viewport = viewportFunc()
+		hideListControls(self)
+		state.placeGroupList()
+		local area
 		if state.classic then
-			local viewport = viewportFunc()
-			local area = { x = viewport.x, y = viewport.y + BACK_BAR, width = viewport.width, height = viewport.height - BACK_BAR }
-			return classDraw(self, area, inputEvents)
+			area = { x = viewport.x, y = viewport.y + BACK_BAR, width = viewport.width, height = viewport.height - BACK_BAR }
+		else
+			area = { x = viewport.x + LIST_WIDTH, y = viewport.y + HEADER_HEIGHT, width = viewport.width - LIST_WIDTH, height = viewport.height - HEADER_HEIGHT }
 		end
+		return classDraw(self, area, inputEvents)
 	end
 end
 
@@ -68,8 +139,7 @@ local function activeNames(group)
 	local names = { }
 	for _, gem in ipairs(group.gemList) do
 		if effectOf(gem) and not isSupport(gem) then
-			local effect = effectOf(gem)
-			table.insert(names, effect and effect.name or gem.nameSpec)
+			table.insert(names, effectOf(gem).name or gem.nameSpec)
 		end
 	end
 	return names
@@ -120,10 +190,6 @@ local function sourceText(build, group)
 		end
 		return poe2.weaponSetLabel(build, group.slot)
 	end
-	if group.slot then
-		local slot = build.itemsTab.slots[group.slot]
-		return slot and slot.label or group.slot
-	end
 end
 
 local function groupMeta(build, group)
@@ -154,20 +220,77 @@ local function groupMeta(build, group)
 	return table.concat(parts, " · ")
 end
 
-local function groupsByRole(build)
+local function groupIndex(build, group)
+	for index, other in ipairs(build.skillsTab.socketGroupList) do
+		if other == group then
+			return index
+		end
+	end
+end
+
+-- PoE2: sections by what the groups do.
+local function sectionsByRole(build)
 	local byRole = { }
 	for index, group in ipairs(build.skillsTab.socketGroupList) do
 		local role = roleOf(build, index, group)
 		byRole[role] = byRole[role] or { }
 		table.insert(byRole[role], { index = index, group = group })
 	end
-	return byRole
+	local sections = { }
+	for _, role in ipairs(ROLES) do
+		if byRole[role.id] then
+			table.insert(sections, { title = role.title, entries = byRole[role.id] })
+		end
+	end
+	return sections
 end
 
-local function changed(build, group)
-	build.skillsTab:ProcessSocketGroup(group)
+-- PoE1: sections by the item the gems are socketed in, in PoB's slot order, then groups
+-- granted by items or passives, then groups not in any item.
+local function sectionsBySlot(build)
+	local itemsTab = build.itemsTab
+	local bySlot = { }
+	for index, group in ipairs(build.skillsTab.socketGroupList) do
+		local key = group.source and "granted" or group.slot or "none"
+		bySlot[key] = bySlot[key] or { }
+		table.insert(bySlot[key], { index = index, group = group })
+	end
+	local sections = { }
+	for _, slot in ipairs(itemsTab.orderedSlots) do
+		if bySlot[slot.slotName] then
+			table.insert(sections, { title = slot.label or slot.slotName, slot = slot, entries = bySlot[slot.slotName] })
+		end
+	end
+	if bySlot.granted then
+		table.insert(sections, { title = "Granted by items and passives", entries = bySlot.granted })
+	end
+	if bySlot.none then
+		table.insert(sections, { title = "Not socketed in an item", entries = bySlot.none })
+	end
+	return sections
+end
+
+local function selectGroup(build, group)
+	local skillsTab = build.skillsTab
+	skillsTab:SetDisplayGroup(group)
+	skillsTab.controls.groupList.selValue = group
+	skillsTab.controls.groupList.selIndex = group and groupIndex(build, group)
+end
+
+local function newGroup(build)
+	local group = { label = "", enabled = true, gemList = { } }
+	table.insert(build.skillsTab.socketGroupList, group)
+	selectGroup(build, group)
 	build.skillsTab:AddUndoState()
 	build.buildFlag = true
+end
+
+local function deleteGroup(build, group)
+	local groupList = build.skillsTab.controls.groupList
+	local index = groupIndex(build, group)
+	if index and not group.source then
+		groupList:OnSelDelete(index, group)
+	end
 end
 
 -- Worth: what the build loses without each gem ----------------------------------------------
@@ -237,25 +360,64 @@ local function worthText(entry, gem, group)
 	return string.format("-%d%% %s", math.floor(biggest * 100 + 0.5), label), colors.text, biggest
 end
 
--- Drawing -----------------------------------------------------------------------------------
+-- List --------------------------------------------------------------------------------------
+
+local function drawSocketDots(item, x, y)
+	local lastGroup
+	for _, socket in ipairs(item.sockets or { }) do
+		if lastGroup and socket.group == lastGroup then
+			theme.rect(x - 6, y + 5, 6, 2, colors.faint)
+		elseif lastGroup then
+			x = x + 5
+		end
+		theme.rect(x, y, 12, 12, SOCKET_COLORS[socket.color] or colors.faint, 6)
+		x = x + 18
+		lastGroup = socket.group
+	end
+end
+
+local function drawSectionTitle(build, section, x, y, width)
+	theme.text(x, y, 14, "UI BOLD", colors.faint, section.title)
+	local item = section.slot and build.itemsTab.items[section.slot.selItemId]
+	if not item then
+		return y + 24
+	end
+	local titleW = theme.width(14, "UI BOLD", section.title)
+	local socketsW = item.sockets and #item.sockets * 20 or 0
+	local name = ui.fit(14, "UI", item.title or item.name, width - titleW - socketsW - 20)
+	theme.text(x + titleW + 8, y, 14, "UI", RARITY_COLORS[item.rarity] or colors.text, name)
+	drawSocketDots(item, x + width - socketsW, y + 2)
+	return y + 26
+end
+
+local function gemColor(gem)
+	local color = gem.color and tostring(gem.color):match("%^x(%x%x%x%x%x%x)")
+	return color or colors.muted
+end
 
 local function drawGroupCard(build, entry, x, y, width)
 	local group = entry.group
-	local selected = state.selected == group
+	local selected = build.skillsTab.displayGroup == group
 	local height = 58
 	local fill = selected and colors.tile or clicks:hovered(x, y, width, height) and "1A2443" or colors.panel
 	theme.box(x, y, width, height, fill, selected and colors.accent or colors.line, 10)
-	local titleColor = group.enabled and colors.text or colors.faint
 	local titleWidth = width - 28
 	if entry.index == build.mainSocketGroup then
 		theme.box(x + width - 62, y + 10, 50, 20, "3A2C0E", colors.accent, 10)
 		theme.text(x + width - 37, y + 12, 12, "UI BOLD", colors.accentText, "Main", "CENTER_X")
 		titleWidth = titleWidth - 60
 	end
-	theme.text(x + 14, y + 10, 15, "UI BOLD", titleColor, ui.fit(15, "UI BOLD", groupTitle(group), titleWidth))
-	theme.text(x + 14, y + 34, 13, "UI", colors.muted, ui.fit(13, "UI", groupMeta(build, group), width - 28))
+	theme.text(x + 14, y + 10, 15, "UI BOLD", group.enabled and colors.text or colors.faint, ui.fit(15, "UI BOLD", groupTitle(group), titleWidth))
+	-- One dot per gem, in its color: supports smaller than skills.
+	local dx = x + 14
+	for _, gem in ipairs(group.gemList) do
+		local size = isSupport(gem) and 8 or 12
+		theme.rect(dx, y + 40 - size / 2, size, size, gemColor(gem), size / 2)
+		dx = dx + size + 5
+	end
+	theme.text(dx + 6, y + 33, 13, "UI", colors.muted, ui.fit(13, "UI", groupMeta(build, group), x + width - dx - 20))
 	clicks:add({ x = x, y = y, w = width, h = height }, function()
-		state.selected = group
+		selectGroup(build, group)
 	end)
 	return height
 end
@@ -266,183 +428,96 @@ local function drawList(build, x, y, width, height)
 	local listRect = { x = x, y = y, w = width, h = height }
 	SetViewport(x, y, width, height)
 	clicks:at(x, y, listRect)
-	local byRole = groupsByRole(build)
 	local cy = 16 - state.scroll
-	theme.text(PAD, cy, 18, "UI BOLD", colors.text, "Skill groups")
-	cy = cy + 36
-	for _, role in ipairs(ROLES) do
-		local list = byRole[role.id]
-		if list then
-			theme.text(PAD, cy, 13, "UI BOLD", colors.faint, role.title)
-			cy = cy + 22
-			for _, entry in ipairs(list) do
-				state.selected = state.selected or entry.group
-				cy = cy + drawGroupCard(build, entry, PAD, cy, width - PAD * 2) + 8
-			end
-			cy = cy + 8
+	theme.text(PAD, cy + 6, 18, "UI BOLD", colors.text, "Skill groups")
+	ui.button(clicks, width - PAD - ui.buttonWidth("New group"), cy, "New group", false, function() newGroup(build) end)
+	cy = cy + 48
+	local sections = poe2.active() and sectionsByRole(build) or sectionsBySlot(build)
+	for _, section in ipairs(sections) do
+		cy = drawSectionTitle(build, section, PAD, cy, width - PAD * 2)
+		for _, entry in ipairs(section.entries) do
+			cy = cy + drawGroupCard(build, entry, PAD, cy, width - PAD * 2) + 8
 		end
+		cy = cy + 10
 	end
 	clicks:at(0, 0, nil)
 	SetViewport()
 	state.listRect, state.listContent = listRect, cy + state.scroll
 end
 
-local function stepper(x, y, value, onChange)
-	ui.button(clicks, x, y, "-", false, function() onChange(-1) end)
-	theme.text(x + 52, y + 7, 15, "UI BOLD", colors.text, tostring(value), "CENTER_X")
-	ui.button(clicks, x + 72, y, "+", false, function() onChange(1) end)
-end
+-- Editor ------------------------------------------------------------------------------------
 
-local function gemColor(gem)
-	local color = gem.color and tostring(gem.color):match("%^x(%x%x%x%x%x%x)")
-	return color or colors.muted
-end
-
-local function drawGemRow(build, group, gem, entry, x, y, width)
-	theme.rect(x + 2, y + 10, 10, 10, gemColor(gem), 5)
-	local effect = effectOf(gem)
-	local name = effect and effect.name or gem.nameSpec
-	theme.text(x + 22, y + 6, 15, "UI BOLD", gem.enabled and colors.text or colors.faint, ui.fit(15, "UI BOLD", name, width - 470))
-	-- Tag: active skills, and gems PoB doesn't know (misspelt, or from the other game).
-	local tag = not effect and "Unknown gem" or not isSupport(gem) and "Skill"
-	if tag then
-		local nameW = theme.width(15, "UI BOLD", ui.fit(15, "UI BOLD", name, width - 470))
-		local tagW = theme.width(12, "UI", tag) + 16
-		theme.box(x + 30 + nameW, y + 6, tagW, 20, effect and colors.track or "2E1A22", effect and colors.track or "7A2E2A", 6)
-		theme.text(x + 30 + nameW + tagW / 2, y + 8, 12, "UI", effect and colors.muted or colors.bad, tag, "CENTER_X")
+local function drawHeader(build, group, x, y, width)
+	theme.rect(x, y, width, HEADER_HEIGHT, colors.ground)
+	local cx, inner = x + PAD, width - PAD * 2
+	if not group then
+		theme.text(cx, y + 20, 22, "UI DISPLAY", colors.text, "No skill group selected")
+		theme.text(cx, y + 54, 14, "UI", colors.muted, "Pick one on the left, or start a new one.")
+		return
 	end
-	local col = x + width - 440
-	stepper(col, y - 2, gem.level, function(step)
-		gem.level = math.max(1, gem.level + step)
-		changed(build, group)
-	end)
-	stepper(col + 120, y - 2, gem.quality or 0, function(step)
-		gem.quality = math.max(0, (gem.quality or 0) + step)
-		changed(build, group)
-	end)
-	local text, color, fraction = worthText(entry, gem, group)
-	theme.text(col + 250, y + 6, 14, "UI BOLD", color, text)
-	if fraction > 0 then
-		theme.rect(col + 250, y + 26, 120, 4, colors.track, 2)
-		theme.rect(col + 250, y + 26, math.max(4, 120 * math.min(1, fraction * 2)), 4, colors.accent, 2)
-	end
-	ui.button(clicks, x + width - 50, y - 2, gem.enabled and "On" or "Off", gem.enabled, function()
-		gem.enabled = not gem.enabled
-		changed(build, group)
-	end)
-end
-
--- PoE2: skills aren't in items, a group belongs to a weapon set or to both.
-local function drawWeaponSet(build, group, x, y)
-	local current = poe2.weaponSetLabel(build, group.slot)
-	theme.text(x, y + 8, 13, "UI", colors.muted, "Weapon set")
-	local cx = x + 90
-	for _, option in ipairs({ { "Both", nil }, { "Set I", "Weapon 1" }, { "Set II", "Weapon 1 Swap" } }) do
-		local active = (option[2] == nil and current == nil) or (option[2] and poe2.weaponSetLabel(build, option[2]) == current and current ~= nil)
-		cx = cx + ui.button(clicks, cx, y, option[1], active, function()
-			group.slot = option[2]
-			changed(build, group)
-		end) + 6
-	end
-	if group.enabled and group.slotEnabled == false then
-		theme.text(cx + 10, y + 8, 13, "UI", colors.warn, "Off right now: the other weapon set is active.")
-	end
-	return y + 46
-end
-
-local function drawSockets(build, group, x, y)
-	if poe2.active() then
-		return drawWeaponSet(build, group, x, y)
-	end
-	local slot = group.slot and build.itemsTab.slots[group.slot]
-	local item = slot and build.itemsTab.items[slot.selItemId]
-	if not item or not item.sockets or #item.sockets == 0 then
-		return y
-	end
-	theme.text(x, y + 2, 13, "UI", colors.muted, "Sockets on " .. (item.title or item.name))
-	local sx = x + theme.width(13, "UI", "Sockets on " .. (item.title or item.name)) + 14
-	local lastGroup
-	for _, socket in ipairs(item.sockets) do
-		if lastGroup and socket.group == lastGroup then
-			theme.rect(sx - 8, y + 9, 8, 3, colors.faint)
-		elseif lastGroup then
-			sx = sx + 6
-		end
-		theme.rect(sx, y + 3, 14, 14, SOCKET_COLORS[socket.color] or colors.faint, 7)
-		sx = sx + 22
-		lastGroup = socket.group
-	end
-	return y + 32
-end
-
-local function groupIndex(build, group)
-	for index, other in ipairs(build.skillsTab.socketGroupList) do
-		if other == group then
-			return index
-		end
-	end
-end
-
-local function drawEditorHeader(build, group, x, y, width)
-	theme.text(x, y, 26, "UI DISPLAY", group.enabled and colors.text or colors.faint, ui.fit(26, "UI DISPLAY", groupTitle(group), width))
+	theme.text(cx, y + 16, 24, "UI DISPLAY", group.enabled and colors.text or colors.faint, ui.fit(24, "UI DISPLAY", groupTitle(group), inner))
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
 	local output = build.calcsTab.mainOutput or { }
-	local subtitle = isMain and ((theme.number(output.CombinedDPS or output.TotalDPS or 0)) .. " damage per second. This is your main skill.") or groupMeta(build, group)
-	theme.text(x, y + 36, 14, "UI", colors.muted, subtitle)
-	local cx = x
-	local cy = y + 66
-	local buttons = {
-		{ isMain and "Main skill" or "Set as main skill", isMain, function()
-			build.mainSocketGroup = index
-			build.buildFlag = true
-		end },
-		{ group.enabled and "Enabled" or "Disabled", group.enabled, function()
-			group.enabled = not group.enabled
-			changed(build, group)
-		end },
-		{ "Count in full DPS", group.includeInFullDPS, function()
-			group.includeInFullDPS = not group.includeInFullDPS
-			changed(build, group)
-		end },
-	}
-	for _, button in ipairs(buttons) do
-		cx = cx + ui.button(clicks, cx, cy, button[1], button[2], button[3]) + 8
+	local subtitle = isMain and (theme.number(output.CombinedDPS or output.TotalDPS or 0) .. " damage per second. This is your main skill.") or groupMeta(build, group)
+	theme.text(cx, y + 48, 14, "UI", colors.muted, ui.fit(14, "UI", subtitle, inner))
+	local bx = cx
+	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
+		build.mainSocketGroup = index
+		build.buildFlag = true
+	end) + 8
+	if not group.source then
+		bx = bx + ui.button(clicks, bx, y + 72, "Delete group", false, function() deleteGroup(build, group) end) + 8
 	end
-	return cy + 48
+	local full = "PoB's full screen (skill sets, gem options)"
+	ui.button(clicks, cx + inner - ui.buttonWidth(full), y + 72, full, false, function() state.classic = true end)
 end
 
-local function drawEditor(build, x, y, width, height)
-	local group = state.selected
-	if not group then
-		theme.text(x + PAD, y + 20, 16, "UI BOLD", colors.text, "No skill groups yet")
-		ui.button(clicks, x + PAD, y + 50, "Add skills in PoB's editor", true, function() state.classic = true end)
+-- The worth column sits right of the widest gem row: rows differ (only skill gems have a
+-- count, PoE2 rows have a corruption picker), so all shown controls of all rows count.
+local ROW_CONTROLS = { "enabled", "count", "corruptLevel", "enableGlobal1", "enableGlobal2" }
+
+local function worthColumnX(slots, rowCount)
+	local right
+	for index = 1, rowCount do
+		for _, name in ipairs(ROW_CONTROLS) do
+			local control = slots[index] and slots[index][name]
+			if control and control:IsShown() then
+				local x = control:GetPos()
+				local w = control:GetSize()
+				right = math.max(right or 0, x + w)
+			end
+		end
+	end
+	return right and right + 24
+end
+
+local function drawWorth(build, group)
+	local entry = worthEntry(build, group)
+	local slots = build.skillsTab.gemSlots
+	local x = worthColumnX(slots, #group.gemList)
+	if not x then
 		return
 	end
-	local entry = worthEntry(build, group)
-	local cx, inner = x + PAD, width - PAD * 2
-	local cy = drawEditorHeader(build, group, cx, y + 20, inner)
-	cy = drawSockets(build, group, cx, cy)
-	local col = cx + inner - 440
-	theme.text(cx, cy, 12, "UI", colors.faint, "Gem")
-	theme.text(col + 20, cy, 12, "UI", colors.faint, "Level")
-	theme.text(col + 140, cy, 12, "UI", colors.faint, "Quality")
-	theme.text(col + 250, cy, 12, "UI", colors.faint, "Without it")
-	cy = cy + 22
-	for _, gem in ipairs(group.gemList) do
-		drawGemRow(build, group, gem, entry, cx, cy, inner)
-		theme.rect(cx, cy + ROW_HEIGHT - 4, inner, 1, "222C4D")
-		cy = cy + ROW_HEIGHT + 4
-	end
-	cy = cy + 12
-	ui.button(clicks, cx, cy, "Add, remove or change gems", false, function()
-		build.skillsTab:SetDisplayGroup(group)
-		state.classic = true
-	end)
-	cy = cy + 52
-	for _, line in ipairs(theme.wrap(13, "UI", "Without it = what your main damage or your defense loses when that gem is switched off. The gem with the smallest number is the first one to replace. Levels shown are the gems' own; levels from items are added on top.", inner)) do
-		theme.text(cx, cy, 13, "UI", colors.faint, line)
-		cy = cy + 18
+	local focused = focus.get("gem")
+	for index, gem in ipairs(group.gemList) do
+		local nameSpec = slots[index] and slots[index].nameSpec
+		if nameSpec and nameSpec:IsShown() then
+			local nameX, y = nameSpec:GetPos()
+			if focused and focused.gem == gem then
+				focus.outline(nameX, y, x - nameX - 12, nameSpec.height or 20)
+			end
+			if index == 1 then
+				theme.text(x, y - 20, 14, "UI", colors.faint, "Without it")
+			end
+			local text, color, fraction = worthText(entry, gem, group)
+			theme.text(x, y + 2, 14, "UI BOLD", color, text)
+			if fraction > 0 then
+				local barX = x + theme.width(14, "UI BOLD", text) + 10
+				theme.rect(barX, y + 8, 80, 4, colors.track, 2)
+				theme.rect(barX, y + 8, math.max(4, 80 * math.min(1, fraction * 2)), 4, colors.accent, 2)
+			end
+		end
 	end
 end
 
@@ -450,7 +525,7 @@ local function drawBackBar(viewport)
 	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
 	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
 	local w = ui.button(clicks, viewport.x + PAD, viewport.y + 6, "< Back to skill groups", false, function() state.classic = false end)
-	theme.text(viewport.x + PAD + w + 16, viewport.y + 14, 13, "UI", colors.muted, "PoB's skill editor: add, remove or change gems, sort by DPS, skill sets.")
+	theme.text(viewport.x + PAD + w + 16, viewport.y + 14, 13, "UI", colors.muted, "PoB's full skills screen: skill sets, gem options, sort by DPS.")
 end
 
 function skills.draw(build, viewport)
@@ -464,18 +539,29 @@ function skills.draw(build, viewport)
 		SetDrawLayer(5, 0)
 		return
 	end
-	theme.rect(viewport.x, viewport.y, viewport.width, viewport.height, colors.ground)
-	-- A group removed in PoB's editor is no longer selectable.
-	if state.selected and not groupIndex(build, state.selected) then
-		state.selected = nil
+	local skillsTab = build.skillsTab
+	-- Arriving from "where this number comes from": show the group with that gem.
+	local focused = focus.get("gem")
+	if focused and focus.first("gem-select") then
+		state.pickedDefault, state.classic = true, false
+		selectGroup(build, focused.group)
+	end
+	-- Start on the main skill; a group removed elsewhere is no longer shown.
+	if skillsTab.displayGroup and not groupIndex(build, skillsTab.displayGroup) then
+		selectGroup(build, nil)
+	end
+	if not state.pickedDefault then
+		state.pickedDefault = true
+		selectGroup(build, skillsTab.socketGroupList[build.mainSocketGroup] or skillsTab.socketGroupList[1])
 	end
 	SetDrawLayer(1, 1)
 	drawList(build, viewport.x, viewport.y, LIST_WIDTH, viewport.height)
-	drawEditor(build, viewport.x + LIST_WIDTH, viewport.y, viewport.width - LIST_WIDTH, viewport.height)
-	SetDrawLayer(5, 0)
-	if state.selected then
-		measureNext(build, state.selected)
+	drawHeader(build, skillsTab.displayGroup, viewport.x + LIST_WIDTH, viewport.y, viewport.width - LIST_WIDTH)
+	if skillsTab.displayGroup then
+		drawWorth(build, skillsTab.displayGroup)
+		measureNext(build, skillsTab.displayGroup)
 	end
+	SetDrawLayer(5, 0)
 end
 
 function skills.input(build, inputEvents)
@@ -485,7 +571,7 @@ function skills.input(build, inputEvents)
 	local cursorX, cursorY = GetCursorPos()
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
-			-- Only clicks on the reskin's own buttons are taken; the rest reach PoB (toasts...).
+			-- Only clicks on the reskin's own buttons are taken; the rest reach PoB's editor.
 			if clicks:click() then
 				inputEvents[id] = nil
 			end
@@ -493,15 +579,15 @@ function skills.input(build, inputEvents)
 			if state.listRect and ui.inside(state.listRect, cursorX, cursorY) then
 				local maxScroll = math.max(0, (state.listContent or 0) - state.listRect.h + 20)
 				state.scroll = math.max(0, math.min(state.scroll + (event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP), maxScroll))
+				inputEvents[id] = nil
 			end
-			inputEvents[id] = nil
 		end
 	end
 end
 
 -- Dev aid for POB_DEV_SCRIPT checks: select a group by its position.
 function skills.debugSelect(index, classic)
-	state.selected = state.build.skillsTab.socketGroupList[index]
+	selectGroup(state.build, state.build.skillsTab.socketGroupList[index])
 	state.classic = classic or false
 end
 

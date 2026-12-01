@@ -1,7 +1,7 @@
--- The Assumptions tab (PoB's Configuration): what the build's numbers assume is happening
--- (buffs, charges, enemy conditions), how much each one changes them, and quick on/off.
--- Every other setting, search, config sets and custom modifiers stay in PoB's own screen,
--- one click away.
+-- The Assumptions tab (PoB's Configuration): PoB's own settings screen (bandit, pantheon,
+-- skill options, combat, enemy, map mods, config sets, custom modifiers) on the left, and on
+-- the right what the build's numbers assume (buffs, charges, enemy conditions), how much
+-- each one changes them, quick on/off, and the other settings that differ from default.
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
@@ -10,10 +10,10 @@ local colors = theme.colors
 
 local tab = { }
 
-local PAD = 24
-local BACK_BAR = 44
-local GAP = 20
-local ROW_HEIGHT = 50
+local PAD = 18
+local SIDE_WIDTH = 380
+local GAP = 14
+local ROW_HEIGHT = 46
 local SCROLL_STEP = 60
 
 local configOptions = LoadModule("Modules/ConfigOptions")
@@ -34,27 +34,21 @@ function tab.setup(build, viewportFunc, actions)
 	local configTab = build.configTab
 	local classDraw = getmetatable(configTab).Draw
 	-- Options switched off here stay listed (with "Off") so they can be switched back on.
-	state = { build = build, actions = actions, classic = false, scroll = 0, switchedOff = { } }
+	state = { build = build, actions = actions, scroll = 0, switchedOff = { } }
 	configTab.Draw = function(self, _, inputEvents)
-		if state.classic then
-			local viewport = viewportFunc()
-			local area = { x = viewport.x, y = viewport.y + BACK_BAR, width = viewport.width, height = viewport.height - BACK_BAR }
-			return classDraw(self, area, inputEvents)
-		end
+		local viewport = viewportFunc()
+		local area = { x = viewport.x, y = viewport.y, width = viewport.width - SIDE_WIDTH, height = viewport.height }
+		return classDraw(self, area, inputEvents)
 	end
 end
 
-function tab.isClassic()
-	return state.classic
-end
-
--- Opens PoB's settings screen, filtered to one option when given.
-local function openClassic(build, search)
+-- Filters PoB's settings screen to one option (an empty search shows them all).
+local function showInPoB(build, search)
 	local searchControl = build.configTab.controls.search
 	if searchControl then
 		searchControl:SetText(search or "")
+		build.configTab:SelectControl(searchControl)
 	end
-	state.classic = true
 end
 
 -- Options ------------------------------------------------------------------------------------
@@ -212,109 +206,100 @@ local function drawControl(build, option, x, y)
 		ui.button(clicks, x + 74, y, "+", false, function() setInput(build, varData, value + 1) end)
 		return 110
 	end
-	return ui.button(clicks, x, y, "Change", false, function() openClassic(build, StripEscapes(varData.label)) end)
+	return ui.button(clicks, x, y, "Change", false, function() showInPoB(build, StripEscapes(varData.label)) end)
 end
 
 local function drawOption(build, option, entry, x, y, width)
-	local controlW = 116
+	local controlW = option.varData.type == "check" and 56 or 116
 	local text, color = impactText(entry.values[option.varData.var])
 	if option.off then
 		text, color = "off", colors.faint
 	end
-	local impactW = 130
-	local labelW = width - controlW - impactW - 24
-	theme.text(x + controlW, y + 2, 15, "UI BOLD", colors.text, ui.fit(15, "UI BOLD", option.label, labelW))
-	local help = helpText(option.varData)
-	if help ~= "" then
-		theme.text(x + controlW, y + 24, 12, "UI", colors.faint, ui.fit(12, "UI", help, labelW))
-	end
-	theme.text(x + width, y + 4, 14, "UI BOLD", color, text, "RIGHT_X")
+	local labelX = x + controlW + 4
+	local labelW = x + width - labelX
+	local labelRect = { x = labelX, y = y, w = labelW, h = 40 }
+	local hovered = clicks:hovered(labelRect.x, labelRect.y, labelRect.w, labelRect.h)
+	theme.text(labelX, y + 1, 14, "UI BOLD", hovered and colors.accentText or colors.text, ui.fit(14, "UI BOLD", option.label, labelW))
+	theme.text(labelX, y + 20, 13, "UI", color, text)
+	clicks:add(labelRect, function() showInPoB(build, StripEscapes(option.varData.label)) end)
 	drawControl(build, option, x, y)
 end
 
-local function drawGroupCard(build, title, options, entry, x, y, width)
-	local height = 52 + #options * ROW_HEIGHT
-	theme.box(x, y, width, height, colors.panel, colors.line, 12)
-	theme.text(x + 20, y + 16, 16, "UI BOLD", colors.text, title)
-	local cy = y + 50
-	for index, option in ipairs(options) do
-		drawOption(build, option, entry, x + 20, cy, width - 40)
-		if index < #options then
-			theme.rect(x + 20, cy + ROW_HEIGHT - 8, width - 40, 1, "222C4D")
-		end
+local function drawGroup(build, title, options, entry, x, y, width)
+	theme.text(x, y, 13, "UI BOLD", colors.faint, title)
+	local cy = y + 24
+	for _, option in ipairs(options) do
+		drawOption(build, option, entry, x, cy, width)
 		cy = cy + ROW_HEIGHT
 	end
-	return height
+	return cy + 6
 end
 
 local function drawSummary(build, assumed, x, y, width)
 	local output = build.calcsTab.mainOutput or { }
 	local total = output.CombinedDPS or output.TotalDPS or 0
 	local without = state.actions.withoutBuffs(build)
-	theme.box(x, y, width, 96, colors.panel, colors.line, 12)
 	local onCount = 0
 	for _, option in ipairs(assumed) do
 		onCount = onCount + (option.off and 0 or 1)
 	end
-	local title = onCount == 0 and "Your numbers don't assume any buffs or conditions" or string.format("Your numbers assume %d %s happening", onCount, onCount == 1 and "thing is" or "things are")
-	theme.text(x + 22, y + 18, 20, "UI BOLD", colors.text, title)
-	local line = "With all of them: " .. theme.esc(colors.text) .. theme.number(total) .. theme.esc(colors.muted) .. " damage per second."
+	local title = onCount == 0 and "No buffs or conditions assumed" or string.format("Your numbers assume %d %s", onCount, onCount == 1 and "thing" or "things")
+	theme.text(x, y, 18, "UI BOLD", colors.text, title)
+	y = y + 28
+	local line = "With them: " .. theme.esc(colors.text) .. theme.number(total) .. theme.esc(colors.muted) .. " DPS"
 	if without and total > 0 then
-		line = line .. " Without them: " .. theme.esc(colors.text) .. theme.number(without) .. theme.esc(colors.muted) .. string.format(" (%d%%).", math.floor(without / total * 100 + 0.5))
+		line = line .. ". Without: " .. theme.esc(colors.text) .. theme.number(without) .. theme.esc(colors.muted) .. string.format(" (%d%%)", math.floor(without / total * 100 + 0.5))
 	end
-	theme.text(x + 22, y + 50, 15, "UI", colors.muted, line)
-	theme.text(x + 22, y + 72, 13, "UI", colors.faint, "Keep on only what you really keep up while mapping or bossing. Click On to turn one off.")
-	local bw = ui.buttonWidth("All settings")
-	ui.button(clicks, x + width - bw - 22, y + 18, "All settings", false, function() openClassic(build) end)
-	return y + 96 + GAP
+	theme.text(x, y, 14, "UI", colors.muted, ui.fit(14, "UI", line, width))
+	y = y + 22
+	for _, wrapped in ipairs(theme.wrap(12, "UI", "Keep on only what you keep up while mapping or bossing. Click a name to find it on the left.", width)) do
+		theme.text(x, y, 12, "UI", colors.faint, wrapped)
+		y = y + 16
+	end
+	return y + GAP
 end
 
 local function drawChanged(build, changed, x, y, width)
 	if #changed == 0 then
 		return y
 	end
-	local height = 52 + #changed * 28
-	theme.box(x, y, width, height, colors.panel, colors.line, 12)
-	theme.text(x + 20, y + 16, 16, "UI BOLD", colors.text, "Other settings you changed")
-	local cy = y + 50
+	theme.text(x, y, 13, "UI BOLD", colors.faint, "Other settings you changed")
+	local cy = y + 24
 	for _, option in ipairs(changed) do
-		local label = option.label
-		theme.text(x + 20, cy, 14, "UI", clicks:hovered(x + 10, cy - 4, width - 20, 26) and colors.accentText or colors.text, ui.fit(14, "UI", label, width - 40))
-		clicks:add({ x = x + 10, y = cy - 4, w = width - 20, h = 26 }, function() openClassic(build, StripEscapes(option.varData.label)) end)
-		cy = cy + 28
+		local rect = { x = x - 6, y = cy - 4, w = width + 12, h = 24 }
+		local hovered = clicks:hovered(rect.x, rect.y, rect.w, rect.h)
+		theme.text(x, cy, 14, "UI", hovered and colors.accentText or colors.text, ui.fit(14, "UI", option.label, width))
+		clicks:add(rect, function() showInPoB(build, StripEscapes(option.varData.label)) end)
+		cy = cy + 24
 	end
-	return y + height + GAP
+	return cy + GAP
 end
 
--- Cards in two columns, each card going to the shorter column.
-local function drawGroups(build, assumed, entry, x, y, width)
+local function drawSide(build, x, y, width, height)
+	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, 1, height, colors.line)
+	local rect = { x = x, y = y, w = width, h = height }
+	SetViewport(rect.x, rect.y, rect.w, rect.h)
+	clicks:at(rect.x, rect.y, rect)
+	local assumed, changed = collect(build)
+	local entry = impactEntry(build)
+	local inner = width - PAD * 2
+	local cy = drawSummary(build, assumed, PAD, 16 - state.scroll, inner)
 	local byGroup = { }
 	for _, option in ipairs(assumed) do
 		byGroup[option.group] = byGroup[option.group] or { }
 		table.insert(byGroup[option.group], option)
 	end
-	local columns = width >= 900 and 2 or 1
-	local colW = (width - GAP * (columns - 1)) / columns
-	local heights = { }
-	for column = 1, columns do
-		heights[column] = y
-	end
 	for _, group in ipairs(GROUPS) do
-		local options = byGroup[group.id]
-		if options then
-			local column = (columns == 2 and heights[2] < heights[1]) and 2 or 1
-			local cardX = x + (column - 1) * (colW + GAP)
-			heights[column] = heights[column] + drawGroupCard(build, group.title, options, entry, cardX, heights[column], colW) + GAP
+		if byGroup[group.id] then
+			cy = drawGroup(build, group.title, byGroup[group.id], entry, PAD, cy, inner)
 		end
 	end
-	return math.max(unpack(heights))
-end
-
-local function drawBackBar(viewport)
-	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
-	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
-	local w = ui.button(clicks, viewport.x + 20, viewport.y + 6, "< Back to assumptions", false, function() state.classic = false end)
-	theme.text(viewport.x + 36 + w, viewport.y + 14, 13, "UI", colors.muted, "PoB's settings: every option, search, config sets and custom modifiers.")
+	cy = drawChanged(build, changed, PAD, cy + 4, inner)
+	clicks:at(0, 0, nil)
+	SetViewport()
+	state.rect, state.content = rect, cy + state.scroll
+	return assumed
 end
 
 function tab.draw(build, viewport)
@@ -322,26 +307,8 @@ function tab.draw(build, viewport)
 		return
 	end
 	clicks:reset()
-	SetDrawLayer(1, 0)
-	if state.classic then
-		drawBackBar(viewport)
-		SetDrawLayer(5, 0)
-		return
-	end
-	theme.rect(viewport.x, viewport.y, viewport.width, viewport.height, colors.ground)
-	local assumed, changed = collect(build)
-	local entry = impactEntry(build)
-	local rect = { x = viewport.x, y = viewport.y, w = viewport.width, h = viewport.height }
 	SetDrawLayer(1, 1)
-	SetViewport(rect.x, rect.y, rect.w, rect.h)
-	clicks:at(rect.x, rect.y, rect)
-	local width = viewport.width - PAD * 2
-	local y = drawSummary(build, assumed, PAD, PAD - state.scroll, width)
-	y = drawGroups(build, assumed, entry, PAD, y, width)
-	y = drawChanged(build, changed, PAD, y, width)
-	clicks:at(0, 0, nil)
-	SetViewport()
-	state.rect, state.content = rect, y + state.scroll
+	local assumed = drawSide(build, viewport.x + viewport.width - SIDE_WIDTH, viewport.y, SIDE_WIDTH, viewport.height)
 	SetDrawLayer(5, 0)
 	measureNext(build, assumed)
 end
@@ -353,27 +320,23 @@ function tab.input(build, inputEvents)
 	local cursorX, cursorY = GetCursorPos()
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
-			-- Only clicks on the reskin's own buttons are taken; the rest reach PoB (toasts...).
+			-- Only clicks on the reskin's own column are taken; the rest reach PoB's screen.
 			if clicks:click() then
 				inputEvents[id] = nil
 			end
-		elseif not state.classic and event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
+		elseif event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
 			if state.rect and ui.inside(state.rect, cursorX, cursorY) then
 				local maxScroll = math.max(0, (state.content or 0) - state.rect.h + 20)
 				state.scroll = math.max(0, math.min(state.scroll + (event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP), maxScroll))
+				inputEvents[id] = nil
 			end
-			inputEvents[id] = nil
 		end
 	end
 end
 
--- Dev aid for POB_DEV_SCRIPT checks.
-function tab.debugClassic(classic, search)
-	if classic then
-		openClassic(state.build, search)
-	else
-		state.classic = false
-	end
+-- Dev aid for POB_DEV_SCRIPT checks: filter PoB's screen like clicking an option's name.
+function tab.debugSearch(search)
+	showInPoB(state.build, search)
 end
 
 return tab

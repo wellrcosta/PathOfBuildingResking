@@ -8,14 +8,21 @@ local sources = { }
 
 local MAX_LINES = 9
 
-local function itemSlotLabel(build, itemId)
+local function slotOf(build, itemId)
 	for name, slot in pairs(build.itemsTab.slots) do
-		if slot.selItemId == itemId then
-			local label = slot.label or name
-			return label:find("^Socket") and "jewel" or label:lower()
+		if slot.selItemId == itemId and not slot.inactive then
+			return name, slot
 		end
 	end
-	return "item"
+end
+
+local function itemSlotLabel(build, itemId)
+	local name, slot = slotOf(build, itemId)
+	if not name then
+		return "item"
+	end
+	local label = slot.label or name
+	return label:find("^Socket") and "jewel" or label:lower()
 end
 
 local function nodeKind(id, node)
@@ -42,13 +49,13 @@ local function describeItem(build, rest)
 	id = tonumber(id)
 	local item = id and build.itemsTab.items[id]
 	local label = item and (item.title or item.name) or (name or rest):gsub(",.*", "")
-	return { label = label, detail = id and itemSlotLabel(build, id) or "item", target = { view = "ITEMS" } }
+	return { label = label, detail = id and itemSlotLabel(build, id) or "item", target = { view = "ITEMS", slotName = id and slotOf(build, id) } }
 end
 
 local function describeSkill(build, rest)
 	local skill = build.data.skills[rest]
 	local label = skill and skill.name or rest:gsub("^Support", "")
-	return { label = label, detail = "skill gem", target = { view = "SKILLS" } }
+	return { label = label, detail = "skill gem", target = { view = "SKILLS", skillId = rest } }
 end
 
 -- A PoB mod source ("Item:27:Name, Base", "Tree:123", "Skill:Id", "Base"...) in words.

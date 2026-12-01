@@ -462,8 +462,13 @@ function jewels.isOpen()
 	return state.open
 end
 
-function jewels.open(build, nodeId)
-	state.open, state.build = true, build
+function jewels.close()
+	state.open = false
+end
+
+-- findOnTrade(slotName) opens the regular trade search, for jewels without a finder of their own.
+function jewels.open(build, nodeId, findOnTrade)
+	state.open, state.build, state.findOnTrade = true, build, findOnTrade
 	state.selected = nil
 	for index, entry in ipairs(jewels.collect(build)) do
 		if entry.nodeId == nodeId or (not nodeId and not state.selected and entry.kind ~= "other") then
@@ -500,7 +505,12 @@ function jewels.draw(build, viewport)
 		end
 	else
 		theme.text(mainX + PAD, viewport.y + 24, 16, "UI BOLD", colors.text, entry.item.title or entry.item.name)
-		theme.text(mainX + PAD, viewport.y + 52, 14, "UI", colors.muted, "Use \"Find a better one on trade\" from its card for this jewel.")
+		theme.text(mainX + PAD, viewport.y + 52, 14, "UI", colors.muted, "Searched like gear: its mods, ranked by what your build loses without them.")
+		ui.button(clicks, mainX + PAD, viewport.y + 84, "Find a better one on trade", true, function()
+			if state.findOnTrade then
+				state.findOnTrade("Jewel " .. entry.nodeId)
+			end
+		end)
 	end
 	SetDrawLayer(5, 0)
 end
