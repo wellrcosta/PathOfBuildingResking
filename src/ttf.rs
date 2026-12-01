@@ -55,8 +55,14 @@ impl TtfFont {
         (height as f32 / self.line_per_px).max(1.0)
     }
 
+    /// Control characters have no glyph (the font's would be a box): a tab is four spaces, as in
+    /// the bitmap fonts, and the rest take no room.
     fn advance(&self, ch: char, px: f32) -> f32 {
-        self.font.metrics(ch, px).advance_width
+        match ch {
+            '\t' => self.font.metrics(' ', px).advance_width * 4.0,
+            ch if ch.is_control() => 0.0,
+            ch => self.font.metrics(ch, px).advance_width,
+        }
     }
 
     fn kern(&self, previous: Option<char>, ch: char, px: f32) -> f32 {
@@ -152,6 +158,12 @@ impl TtfFont {
                 continue;
             }
             let ch = line[i];
+            if ch.is_control() {
+                pen += self.advance(ch, px);
+                previous = None;
+                i += 1;
+                continue;
+            }
             pen += self.kern(previous, ch, px);
             if let Some((glyph, texture)) = self.glyph(ch, px) {
                 if glyph.width > 0.0 {
@@ -238,6 +250,13 @@ mod tests {
         assert_eq!(font.string_width(16, "^1Damage"), short);
         assert_eq!(font.string_width(16, "^xFF8800Damage"), short);
         assert!(font.string_width(32, "Damage") > short * 3 / 2);
+    }
+
+    #[test]
+    fn tabs_are_four_spaces_and_other_controls_take_no_room() {
+        let font = ui_font();
+        assert_eq!(font.string_width(16, "\tAuras"), font.string_width(16, "    Auras"));
+        assert_eq!(font.string_width(16, "Auras\r"), font.string_width(16, "Auras"));
     }
 
     #[test]
