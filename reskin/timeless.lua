@@ -167,10 +167,13 @@ end
 
 -- The jewel ------------------------------------------------------------------------------------
 
+-- The conqueror named in the seed line of the variant the item uses (a unique lists one line
+-- per conqueror, for its variants).
 local function conquerorName(item, seed)
 	for _, modLine in ipairs(item.explicitModLines or { }) do
+		local inVariant = not item.CheckModLineVariant or item:CheckModLineVariant(modLine)
 		local line = StripEscapes(modLine.line)
-		if line:find(tostring(seed), 1, true) then
+		if inVariant and line:find(tostring(seed), 1, true) then
 			return line:match("(%a+)%s*$")
 		end
 	end

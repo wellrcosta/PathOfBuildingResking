@@ -68,13 +68,29 @@ function ui.button(clicks, x, y, label, primary, onClick)
 	return w
 end
 
+-- Whether a PoB control hangs (through its anchor chain) off `target`: used to keep one of
+-- PoB's editors on screen while the rest of its screen is hidden.
+function ui.anchoredTo(control, target)
+	local other = control.anchor and control.anchor.other
+	for _ = 1, 30 do
+		if not other then
+			return false
+		elseif other == target then
+			return true
+		end
+		other = other.anchor and other.anchor.other
+	end
+	return false
+end
+
 -- Text wrapped to `width`, drawn from (x, y); returns the height it takes. Prefer it to
 -- ui.fit wherever the whole line matters (mods, passives, settings).
-function ui.wrapped(x, y, size, font, color, text, width, lineHeight)
+-- `align` "CENTER_X" centres each line on x.
+function ui.wrapped(x, y, size, font, color, text, width, lineHeight, align)
 	lineHeight = lineHeight or size + 4
 	local lines = theme.wrap(size, font, tostring(text or ""), width)
 	for index, line in ipairs(lines) do
-		theme.text(x, y + (index - 1) * lineHeight, size, font, color, line)
+		theme.text(x, y + (index - 1) * lineHeight, size, font, color, line, align)
 	end
 	return math.max(1, #lines) * lineHeight
 end

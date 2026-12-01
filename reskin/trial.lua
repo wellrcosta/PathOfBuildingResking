@@ -205,6 +205,8 @@ function trial.equip(build, slotName, item, label)
 		return
 	end
 	local previous = slot.selItemId
+	-- A jewel socket rebuilds cluster graphs and conquests: the tree goes back as it was too.
+	local treeState = slot.nodeId and build.spec:CreateUndoState()
 	trial.start(build, label, function()
 		itemsTab:AddItem(item, true)
 		slot:SetSelItemId(item.id)
@@ -216,7 +218,35 @@ function trial.equip(build, slotName, item, label)
 			itemsTab:DeleteItem(item, true)
 		end
 		itemsTab:PopulateSlots()
+		if treeState then
+			build.spec:RestoreUndoState(treeState)
+			build.spec:BuildClusterJewelGraphs()
+		end
 		build.spec:BuildAllDependsAndPaths()
+	end)
+end
+
+-- One of your own items put in a slot; Undo puts the previous one back.
+function trial.equipExisting(build, slotName, itemId, label)
+	local itemsTab = build.itemsTab
+	local slot = itemsTab.slots[slotName]
+	if not slot then
+		return
+	end
+	local previous = slot.selItemId
+	local treeState = slot.nodeId and build.spec:CreateUndoState()
+	local function use(id)
+		slot:SetSelItemId(id)
+		itemsTab:PopulateSlots()
+		build.spec:BuildAllDependsAndPaths()
+	end
+	trial.start(build, label, function() use(itemId) end, function()
+		use(previous)
+		if treeState then
+			build.spec:RestoreUndoState(treeState)
+			build.spec:BuildClusterJewelGraphs()
+			build.spec:BuildAllDependsAndPaths()
+		end
 	end)
 end
 

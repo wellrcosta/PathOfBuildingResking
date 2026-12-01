@@ -45,26 +45,13 @@ local state = { }
 -- left, the selected group's editor to the right of them. In the compact layout the reskin's
 -- list replaces PoB's: those controls are hidden and the editor moves to the top left.
 
-local function anchoredTo(control, target)
-	local other = control.anchor and control.anchor.other
-	for _ = 1, 30 do
-		if not other then
-			return false
-		elseif other == target then
-			return true
-		end
-		other = other.anchor and other.anchor.other
-	end
-	return false
-end
-
 -- Hides, outside PoB's full screen, every control that isn't part of the group editor. Gem
 -- rows are created as groups grow, so new controls are wrapped as they appear.
 local function hideListControls(skillsTab)
 	for _, control in pairs(skillsTab.controls) do
 		if not control.reskinWrapped and control ~= skillsTab.controls.groupList and control ~= skillsTab.controls.scrollBarH then
 			control.reskinWrapped = true
-			if not anchoredTo(control, skillsTab.anchorGroupDetail) then
+			if not ui.anchoredTo(control, skillsTab.anchorGroupDetail) then
 				local shown = control.shown
 				control.shown = function(self)
 					if not state.classic then
