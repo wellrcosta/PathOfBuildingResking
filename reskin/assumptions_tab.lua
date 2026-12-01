@@ -235,20 +235,22 @@ local function drawOption(build, option, entry, x, y, width)
 	end
 	local labelX = x + controlW + 4
 	local labelW = x + width - labelX
-	local labelRect = { x = labelX, y = y, w = labelW, h = 40 }
+	local labelH = ui.wrappedHeight(14, "UI BOLD", option.label, labelW, 18)
+	local labelRect = { x = labelX, y = y, w = labelW, h = labelH + 21 }
 	local hovered = clicks:hovered(labelRect.x, labelRect.y, labelRect.w, labelRect.h)
-	theme.text(labelX, y + 1, 14, "UI BOLD", hovered and colors.accentText or colors.text, ui.fit(14, "UI BOLD", option.label, labelW))
-	theme.text(labelX, y + 20, 13, "UI", color, text)
+	ui.wrapped(labelX, y + 1, 14, "UI BOLD", hovered and colors.accentText or colors.text, option.label, labelW, 18)
+	theme.text(labelX, y + labelH + 2, 13, "UI", color, text)
 	clicks:add(labelRect, function() showInPoB(build, StripEscapes(option.varData.label)) end)
 	drawControl(build, option, x, y)
+	-- Long labels wrap, so the row grows past its usual height.
+	return math.max(ROW_HEIGHT, labelH + 28)
 end
 
 local function drawGroup(build, title, options, entry, x, y, width)
 	theme.text(x, y, 13, "UI BOLD", colors.faint, title)
 	local cy = y + 24
 	for _, option in ipairs(options) do
-		drawOption(build, option, entry, x, cy, width)
-		cy = cy + ROW_HEIGHT
+		cy = cy + drawOption(build, option, entry, x, cy, width)
 	end
 	return cy + 6
 end
@@ -268,8 +270,7 @@ local function drawSummary(build, assumed, x, y, width)
 	if without and total > 0 then
 		line = line .. ". Without: " .. theme.esc(colors.text) .. theme.number(without) .. theme.esc(colors.muted) .. string.format(" (%d%%)", math.floor(without / total * 100 + 0.5))
 	end
-	theme.text(x, y, 14, "UI", colors.muted, ui.fit(14, "UI", line, width))
-	y = y + 22
+	y = y + ui.wrapped(x, y, 14, "UI", colors.muted, line, width, 18) + 4
 	for _, wrapped in ipairs(theme.wrap(12, "UI", "Keep on only what you keep up while mapping or bossing. Click a name to find it on the left.", width)) do
 		theme.text(x, y, 12, "UI", colors.faint, wrapped)
 		y = y + 16
@@ -284,11 +285,12 @@ local function drawChanged(build, changed, x, y, width)
 	theme.text(x, y, 13, "UI BOLD", colors.faint, "Other settings you changed")
 	local cy = y + 24
 	for _, option in ipairs(changed) do
-		local rect = { x = x - 6, y = cy - 4, w = width + 12, h = 24 }
+		local labelH = ui.wrappedHeight(14, "UI", option.label, width, 18)
+		local rect = { x = x - 6, y = cy - 4, w = width + 12, h = labelH + 6 }
 		local hovered = clicks:hovered(rect.x, rect.y, rect.w, rect.h)
-		theme.text(x, cy, 14, "UI", hovered and colors.accentText or colors.text, ui.fit(14, "UI", option.label, width))
+		ui.wrapped(x, cy, 14, "UI", hovered and colors.accentText or colors.text, option.label, width, 18)
 		clicks:add(rect, function() showInPoB(build, StripEscapes(option.varData.label)) end)
-		cy = cy + 24
+		cy = cy + labelH + 6
 	end
 	return cy + GAP
 end

@@ -4,6 +4,7 @@
 -- rows, their visibility flags and formats, and a private CalcBreakdownControl.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local sources = require("reskin.sources")
 local popover = require("reskin.popover")
 local colors = theme.colors
@@ -25,10 +26,8 @@ local GROUP_TITLES = { "Offense", "Character", "Defense" }
 local HEADER_CONTROL_WIDTH = { mainSocketGroup = 220, mainSkill = 200, mainSkillPart = 180, mode = 150, mainSkillMinion = 160, mainSkillMinionSkill = 180 }
 
 local state = { }
-
-local function inside(rect, x, y)
-	return x >= rect.x and y >= rect.y and x < rect.x + rect.w and y < rect.y + rect.h
-end
+-- Clickable areas, in screen coordinates; each scrolled region clips its own.
+local clicks = ui.clicks()
 
 local function actorOf(calcsTab)
 	local env = calcsTab.calcsEnv
@@ -59,7 +58,7 @@ function stats.setup(build)
 	local calcsTab = build.calcsTab
 	-- The reskin draws this tab; PoB's own layout is not drawn at all.
 	calcsTab.Draw = function() end
-	state = { build = build, scroll = 0, panelScroll = 0, buttons = { }, query = "" }
+	state = { build = build, scroll = 0, panelScroll = 0, query = "" }
 	state.breakdown = theme.newControl("CalcBreakdownControl", calcsTab)
 	state.breakdown.clearDisplayFunc = function() end
 	state.host = theme.newControl("ControlHost")
@@ -146,12 +145,6 @@ local function searchBlocks(calcsTab, query)
 	return blocks
 end
 
-local function addButton(rect, onClick)
-	rect.onClick = onClick
-	table.insert(state.buttons, rect)
-	return rect
-end
-
 -- Navigation -----------------------------------------------------------------------------
 
 local function drawNav(calcsTab, viewport)
@@ -161,7 +154,6 @@ local function drawNav(calcsTab, viewport)
 	state.search:SetAnchor("TOPLEFT", nil, "TOPLEFT", x + PAD, y + 16)
 	local cy = y + 58
 	local groups, skipped = sectionsByGroup(calcsTab)
-	local cursorX, cursorY = GetCursorPos()
 	for index, list in ipairs(groups) do
 		if #list > 0 then
 			theme.text(x + PAD, cy + 6, 13, "UI BOLD", colors.faint, GROUP_TITLES[index])
@@ -171,12 +163,12 @@ local function drawNav(calcsTab, viewport)
 				local active = state.query == "" and section.id == state.sectionId
 				if active then
 					theme.rect(rect.x, rect.y, rect.w, rect.h, colors.track, 6)
-				elseif inside(rect, cursorX, cursorY) then
+				elseif clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 					theme.rect(rect.x, rect.y, rect.w, rect.h, colors.tile, 6)
 				end
 				local title = section.id == SKILL_SECTION and "Skill details" or sectionTitle(section)
 				theme.text(rect.x + 10, rect.y + 5, 14, active and "UI BOLD" or "UI", active and colors.text or colors.muted, title)
-				addButton(rect, function()
+				clicks:add(rect, function()
 					state.sectionId, state.scroll = section.id, 0
 					state.search:SetText("")
 					state.query = ""
@@ -257,7 +249,6 @@ local function blockLayout(actor, block, width)
 end
 
 local function drawRow(actor, block, row, layout, x, y, offsetX, offsetY)
-	local cursorX, cursorY = GetCursorPos()
 	theme.text(x, y + 5, 14, "UI", colors.muted, row.data.label or "")
 	local cx = x + layout.labelW
 	for index, col in ipairs(row.cols) do
@@ -267,12 +258,12 @@ local function drawRow(actor, block, row, layout, x, y, offsetX, offsetY)
 		local selected = state.cell == col
 		if selected then
 			theme.box(cx - 6, y, colW - 4, ROW_HEIGHT - 2, colors.tile, colors.accent, 5)
-		elseif clickable and inside(rect, cursorX, cursorY) then
+		elseif clickable and clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(cx - 6, y, colW - 4, ROW_HEIGHT - 2, colors.tile, 5)
 		end
 		theme.text(cx, y + 5 + (14 - layout.size) / 2, layout.size, "UI BOLD", colors.text, cellText(actor, col))
 		if clickable then
-			addButton(rect, function() selectCell(col, row, block) end)
+			clicks:add(rect, function() selectCell(col, row, block) end)
 		end
 		cx = cx + colW
 	end
@@ -321,19 +312,14 @@ local function drawMain(calcsTab, x, y, width, height)
 	local headerBottom = drawHeader(x + PAD, y + 52, width - PAD * 2)
 	local listTop = headerBottom + 4
 	local listHeight = y + height - listTop
-	SetViewport(x, listTop, width, listHeight)
-	local bottom = drawBlocks(calcsTab, blocks, PAD, 8 - state.scroll, width - PAD * 2, x, listTop)
-	SetViewport()
 	state.mainRect = { x = x, y = listTop, w = width, h = listHeight }
+	SetViewport(x, listTop, width, listHeight)
+	-- Rows scrolled out of the list can't be hovered or clicked.
+	clicks:at(0, 0, state.mainRect)
+	local bottom = drawBlocks(calcsTab, blocks, PAD, 8 - state.scroll, width - PAD * 2, x, listTop)
+	clicks:at(0, 0, nil)
+	SetViewport()
 	state.mainContent = bottom + state.scroll
-	-- Clicks on rows scrolled out of the list are dropped.
-	for index = #state.buttons, 1, -1 do
-		local button = state.buttons[index]
-		local inList = button.x >= x and button.x < x + width
-		if inList and (button.y + button.h > listTop + listHeight or button.y < listTop) then
-			table.remove(state.buttons, index)
-		end
-	end
 end
 
 -- Breakdown panel --------------------------------------------------------------------------
@@ -397,7 +383,6 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 		theme.text(x, y, 14, "UI BOLD", colors.text, section.label)
 		y = y + 24
 	end
-	local cursorX, cursorY = GetCursorPos()
 	for _, row in ipairs(section.rowList) do
 		local headline, detail
 		if row.mod then
@@ -410,7 +395,7 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 		local height = 22 + #detailLines * 16 + 6
 		local target = row.mod and row.mod.source and sources.describe(build, row.mod.source).target
 		local rect = { x = x - 8 + offsetX, y = y - 4 + offsetY, w = width + 16, h = height }
-		if target and inside(rect, cursorX, cursorY) then
+		if target and clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(x - 8, y - 4, width + 16, height, colors.tile, 6)
 		end
 		theme.text(x, y, 14, "UI BOLD", colors.text, headline)
@@ -420,7 +405,7 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 			dy = dy + 16
 		end
 		if target then
-			addButton(rect, function() popover.go(build, target) end)
+			clicks:add(rect, function() popover.go(build, target) end)
 		end
 		y = y + height
 	end
@@ -444,7 +429,9 @@ local function drawPanel(build, x, y, width, height)
 		end
 		return
 	end
+	state.panelRect = { x = x, y = y, w = width, h = height }
 	SetViewport(x, y, width, height)
+	clicks:at(0, 0, state.panelRect)
 	local cy = 18 - state.panelScroll
 	theme.text(PAD, cy, 13, "UI", colors.faint, state.cellGroup and (state.cellGroup .. ": how it is built") or "How it is built")
 	theme.text(PAD, cy + 18, 20, "UI BOLD", colors.text, state.cellLabel or "")
@@ -456,15 +443,9 @@ local function drawPanel(build, x, y, width, height)
 			cy = drawTableSection(build, section, PAD, cy, inner, x, y)
 		end
 	end
+	clicks:at(0, 0, nil)
 	SetViewport()
-	state.panelRect = { x = x, y = y, w = width, h = height }
 	state.panelContent = cy + state.panelScroll
-	for index = #state.buttons, 1, -1 do
-		local button = state.buttons[index]
-		if button.x >= x and (button.y < y or button.y + button.h > y + height) then
-			table.remove(state.buttons, index)
-		end
-	end
 end
 
 -- Frame ------------------------------------------------------------------------------------
@@ -485,7 +466,7 @@ function stats.draw(build, viewport)
 	end
 	state.sectionId = state.sectionId or defaultSection(calcsTab)
 	refreshBreakdown(build)
-	state.buttons = { }
+	clicks:reset()
 	SetDrawLayer(1, 0)
 	theme.rect(viewport.x, viewport.y, viewport.width, viewport.height, colors.ground)
 	drawNav(calcsTab, viewport)
@@ -536,20 +517,14 @@ function stats.input(build, inputEvents, viewport)
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
 			local step = event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP
-			if state.panelRect and inside(state.panelRect, cursorX, cursorY) then
+			if state.panelRect and ui.inside(state.panelRect, cursorX, cursorY) then
 				scrollBy("panelScroll", "panelContent", state.panelRect, step)
-			elseif state.mainRect and inside(state.mainRect, cursorX, cursorY) then
+			elseif state.mainRect and ui.inside(state.mainRect, cursorX, cursorY) then
 				scrollBy("scroll", "mainContent", state.mainRect, step)
 			end
 			inputEvents[id] = nil
-		elseif event.type == "KeyDown" and event.key == "LEFTBUTTON" then
-			for _, button in ipairs(state.buttons) do
-				if inside(button, cursorX, cursorY) then
-					button.onClick()
-					inputEvents[id] = nil
-					break
-				end
-			end
+		elseif event.type == "KeyDown" and event.key == "LEFTBUTTON" and clicks:click() then
+			inputEvents[id] = nil
 		end
 	end
 end

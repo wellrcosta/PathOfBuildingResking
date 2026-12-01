@@ -3,6 +3,7 @@
 -- differs. Drawn in reskin/guide.lua's screen, below the summary, one section at a time.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local colors = theme.colors
 
 local compare = { }
@@ -293,8 +294,9 @@ local function itemBox(ctx, x, y, w, h, item, emptyText, slotName, onRightClick)
 		theme.text(x + 12, y + h / 2 - 8, 14, "UI", colors.faint, emptyText)
 		return
 	end
-	theme.text(x + 12, y + 9, 14, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, ctx.fit(14, "UI BOLD", itemName(item), w - 24))
-	theme.text(x + 12, y + 30, 12, "UI", colors.muted, ctx.fit(12, "UI", item.baseName or "", w - 24))
+	local name, base = itemName(item), item.baseName or ""
+	theme.text(x + 12, y + 9, ui.shrink(14, "UI BOLD", name, w - 24), "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, name)
+	theme.text(x + 12, y + 30, ui.shrink(12, "UI", base, w - 24, 9), "UI", colors.muted, base)
 	table.insert(ctx.buttons, { x = x, y = y, w = w, h = h, tooltipItem = item, slotName = slotName, onRightClick = onRightClick })
 end
 
@@ -347,11 +349,11 @@ local function nodeList(ctx, x, y, width, title, entries, color)
 	end
 	for _, entry in ipairs(entries) do
 		theme.rect(x, y + 5, 8, 8, color, 4)
-		theme.text(x + 16, y, 14, "UI", colors.text, ctx.fit(14, "UI", entry.name, width - 190))
+		local nameH = ui.wrapped(x + 16, y, 14, "UI", colors.text, entry.name, width - 190, 20)
 		if entry.text then
 			theme.text(x + width, y, 13, "UI BOLD", entry.textColor, entry.text, "RIGHT_X")
 		end
-		y = y + 24
+		y = y + nameH + 4
 	end
 	return y
 end
@@ -415,10 +417,10 @@ function compare.drawSkills(ctx, groups, extra, x, y, width)
 	theme.text(x, y, 13, "UI", colors.muted, "The guide's skill groups gem by gem: green you have, red you don't (level/quality). Below each, what bringing yours closer changes, measured on your build.")
 	y = y + 30
 	for _, group in ipairs(groups) do
-		theme.text(x, y, 15, "UI BOLD", group.matched and colors.text or "FFB4AE", ctx.fit(15, "UI BOLD", group.title ~= "" and group.title or "Supports only", width - 260))
+		local titleH = ui.wrapped(x, y, 15, "UI BOLD", group.matched and colors.text or "FFB4AE", group.title ~= "" and group.title or "Supports only", width - 260, 20)
 		local where = group.slot and (" · " .. group.slot) or ""
 		theme.text(x + width, y + 1, 13, "UI", colors.faint, (group.matched and "you have this skill" or "you don't use this skill") .. where, "RIGHT_X")
-		y = y + 24
+		y = y + titleH + 4
 		local cx = x
 		for _, gem in ipairs(group.gems) do
 			local w = theme.width(13, "UI", gem.name .. "  00/00") + 20
@@ -448,9 +450,9 @@ function compare.drawSettings(ctx, rows, assumptionRow, x, y, width)
 	if assumptionRow then
 		-- Its own line above the table: the buffs and conditions the guide counts.
 		local label = assumptionRow.actionLabel
-		theme.text(x, y + 9, 14, "UI", colors.muted, ctx.fit(14, "UI", assumptionRow.title, width - ctx.buttonWidth(label) - 20))
+		local titleH = ui.wrapped(x, y + 9, 14, "UI", colors.muted, assumptionRow.title, width - ctx.buttonWidth(label) - 20, 18)
 		ctx.button(x + width - ctx.buttonWidth(label), y, label, true, function() ctx.onAction(assumptionRow) end)
-		y = y + 52
+		y = y + math.max(52, titleH + 30)
 	end
 	if #rows == 0 then
 		theme.text(x, y, 15, "UI", colors.muted, "Your settings match the guide's.")
@@ -463,13 +465,17 @@ function compare.drawSettings(ctx, rows, assumptionRow, x, y, width)
 	theme.text(x + labelW + colW, y, 13, "UI BOLD", colors.faint, "The guide's")
 	y = y + 26
 	for index, row in ipairs(rows) do
+		-- Rows grow with the longest of their three cells; nothing is cut.
+		local rowH = math.max(ui.wrappedHeight(14, "UI", row.label, labelW - 16, 18),
+			ui.wrappedHeight(14, "UI", row.mine, colW - 16, 18),
+			ui.wrappedHeight(14, "UI BOLD", row.theirs, colW - 16, 18)) + 8
 		if index % 2 == 0 then
-			theme.rect(x - 8, y - 4, width + 16, 26, colors.panel, 4)
+			theme.rect(x - 8, y - 4, width + 16, rowH, colors.panel, 4)
 		end
-		theme.text(x, y, 14, "UI", colors.text, ctx.fit(14, "UI", row.label, labelW - 16))
-		theme.text(x + labelW, y, 14, "UI", colors.muted, ctx.fit(14, "UI", row.mine, colW - 16))
-		theme.text(x + labelW + colW, y, 14, "UI BOLD", colors.accentText, ctx.fit(14, "UI BOLD", row.theirs, colW - 16))
-		y = y + 26
+		ui.wrapped(x, y, 14, "UI", colors.text, row.label, labelW - 16, 18)
+		ui.wrapped(x + labelW, y, 14, "UI", colors.muted, row.mine, colW - 16, 18)
+		ui.wrapped(x + labelW + colW, y, 14, "UI BOLD", colors.accentText, row.theirs, colW - 16, 18)
+		y = y + rowH
 	end
 	return y
 end

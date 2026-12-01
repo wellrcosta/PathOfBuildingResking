@@ -172,7 +172,6 @@ local function itemName(item)
 	return item.title or item.name
 end
 
-local fit = ui.fit
 
 local function equip(itemsTab, slot, itemId)
 	if itemId ~= slot.selItemId then
@@ -259,13 +258,13 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	if not item then
 		local reason = twoHandedReason(itemsTab, slot)
 		local label = reason and ("Empty: " .. reason) or ("Empty " .. (slot.label or slot.slotName))
-		theme.text(tx, y + h / 2 - 9, 16, "UI", colors.faint, fit(16, "UI", label, textW))
+		ui.fitted(tx, y + h / 2 - 9, 16, "UI", colors.faint, label, textW)
 	else
 		local loss, lossColor = lossText(impacts[slot.slotName])
 		local lossW = loss and theme.width(14, "UI BOLD", loss) + 10 or 0
 		local twoLines = h > SMALL_CARD_HEIGHT
 		local nameY = twoLines and y + 13 or y + h / 2 - 9
-		theme.text(tx, nameY, 16, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, fit(16, "UI BOLD", itemName(item), textW - (twoLines and 0 or lossW)))
+		ui.fitted(tx, nameY, 16, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW - (twoLines and 0 or lossW), nil, twoLines)
 		local secondY = twoLines and y + h - 28 or nameY + 1
 		if twoLines then
 			local base = subtitle or item.baseName or ""
@@ -273,7 +272,7 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 			if #abyss > 0 then
 				base = base .. " · abyss: " .. table.concat(abyss, ", ")
 			end
-			theme.text(tx, secondY, 14, "UI", colors.muted, fit(14, "UI", base, textW - lossW))
+			ui.fitted(tx, secondY, 14, "UI", colors.muted, base, textW - lossW)
 		end
 		if loss then
 			theme.text(x + w - 12, secondY, 14, "UI BOLD", lossColor, loss, "RIGHT_X")

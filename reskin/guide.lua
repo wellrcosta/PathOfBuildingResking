@@ -352,6 +352,9 @@ function guide.analyze(build, entry)
 		resists = {
 			mine = (mineOutput.FireResist or 0) >= 75 and (mineOutput.ColdResist or 0) >= 75 and (mineOutput.LightningResist or 0) >= 75,
 			theirs = (guideOutput.FireResist or 0) >= 75 and (guideOutput.ColdResist or 0) >= 75 and (guideOutput.LightningResist or 0) >= 75,
+			-- Chaos isn't part of "capped" (most builds leave it below the cap) but matters a lot.
+			myChaos = mineOutput.ChaosResist or 0,
+			theirChaos = guideOutput.ChaosResist or 0,
 		},
 		rows = rows,
 		gems = gems,
@@ -564,6 +567,9 @@ function guide.draw(state, viewport, scroll)
 		local rx = PAD + (cardW + 16) * 2
 		theme.text(rx + 20, cy + 18, 14, "UI", colors.muted, "Resistances")
 		theme.text(rx + 20, cy + 42, 34, "UI BOLD", colors.text, analysis.resists.mine and "Capped" or "Not capped")
+		local resists = analysis.resists
+		theme.text(rx + 20, cy + 82, 13, "UI", resists.myChaos < resists.theirChaos and colors.bad or colors.muted,
+			string.format("Chaos: yours %s, the guide's %s", theme.percent(resists.myChaos), theme.percent(resists.theirChaos)))
 		local same = analysis.resists.mine == analysis.resists.theirs
 		theme.text(rx + 20, cy + 104, 13, "UI BOLD", analysis.resists.mine and colors.good or colors.bad, analysis.resists.mine and (same and "same as the guide" or "better than the guide") or "fix these first")
 		cy = cy + 152

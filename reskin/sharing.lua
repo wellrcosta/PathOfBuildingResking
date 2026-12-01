@@ -106,7 +106,7 @@ local function statusLine(info, x, y, width)
 		return y
 	end
 	local color = info.bad and colors.bad or info.good and colors.good or colors.muted
-	theme.text(x, y, 14, "UI", color, ui.fit(14, "UI", info.text, width))
+	ui.fitted(x, y, 14, "UI", color, info.text, width)
 	return y + 26
 end
 
@@ -138,11 +138,11 @@ local function drawImport(build, x, y, width)
 	local cx = x + 22
 	ui.button(clicks, cx, cy, "Paste from clipboard", true, function() pasteInto(build) end)
 	if state.pasted then
-		theme.text(cx + ui.buttonWidth("Paste from clipboard") + 14, cy + 8, 13, "UI", colors.faint, ui.fit(13, "UI", state.pasted, width - 260))
+		ui.fitted(cx + ui.buttonWidth("Paste from clipboard") + 14, cy + 8, 13, "UI", colors.faint, state.pasted, width - 260)
 	end
 	cy = cy + 46
 	if hasDetail then
-		theme.text(cx, cy, 14, "UI", colors.text, ui.fit(14, "UI", importTab.importCodeDetail, width - 44))
+		ui.fitted(cx, cy, 14, "UI", colors.text, importTab.importCodeDetail, width - 44)
 		cy = cy + 30
 	end
 	if ready then

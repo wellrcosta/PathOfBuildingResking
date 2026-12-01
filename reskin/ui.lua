@@ -68,6 +68,61 @@ function ui.button(clicks, x, y, label, primary, onClick)
 	return w
 end
 
+-- Text wrapped to `width`, drawn from (x, y); returns the height it takes. Prefer it to
+-- ui.fit wherever the whole line matters (mods, passives, settings).
+function ui.wrapped(x, y, size, font, color, text, width, lineHeight)
+	lineHeight = lineHeight or size + 4
+	local lines = theme.wrap(size, font, tostring(text or ""), width)
+	for index, line in ipairs(lines) do
+		theme.text(x, y + (index - 1) * lineHeight, size, font, color, line)
+	end
+	return math.max(1, #lines) * lineHeight
+end
+
+-- The height ui.wrapped would take, to size a row before drawing it.
+function ui.wrappedHeight(size, font, text, width, lineHeight)
+	return math.max(1, #theme.wrap(size, font, tostring(text or ""), width)) * (lineHeight or size + 4)
+end
+
+-- The largest size up to `size` (and down to `minSize`) at which `text` fits `width`: for names
+-- in fixed-size boxes, which then shrink instead of being cut.
+function ui.shrink(size, font, text, width, minSize)
+	minSize = minSize or 10
+	while size > minSize and theme.width(size, font, tostring(text or "")) > width do
+		size = size - 1
+	end
+	return size
+end
+
+-- Draws `text` in a fixed-size spot without cutting it: shrunk to fit `width` on one line;
+-- with `twoLines` (the spot has room for two), wrapped onto two lines at the largest size
+-- that fits rather than shrunk below 13 px. Cut only as a last resort, at 11 px.
+local function twoLineFit(x, y, size, font, color, text, width, align)
+	for lineSize = math.min(size, 13), 11, -1 do
+		local lines = theme.wrap(lineSize, font, text, width)
+		if #lines <= 2 then
+			theme.text(x, y + size / 2 - lineSize - 1, lineSize, font, color, lines[1], align)
+			theme.text(x, y + size / 2 + 1, lineSize, font, color, lines[2] or "", align)
+			return true
+		end
+	end
+	return false
+end
+
+function ui.fitted(x, y, size, font, color, text, width, align, twoLines)
+	text = tostring(text or "")
+	local fittedSize = ui.shrink(size, font, text, width, twoLines and math.min(size, 13) or 11)
+	if theme.width(fittedSize, font, text) <= width then
+		theme.text(x, y + (size - fittedSize) / 2, fittedSize, font, color, text, align)
+		return
+	end
+	if twoLines and twoLineFit(x, y, size, font, color, text, width, align) then
+		return
+	end
+	fittedSize = ui.shrink(size, font, text, width, 11)
+	theme.text(x, y + (size - fittedSize) / 2, fittedSize, font, color, ui.fit(fittedSize, font, text, width), align)
+end
+
 -- Text cut to fit a width, ending in "..." when it had to be cut.
 function ui.fit(size, font, text, maxWidth)
 	if theme.width(size, font, text) <= maxWidth then

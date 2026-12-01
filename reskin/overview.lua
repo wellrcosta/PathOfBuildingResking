@@ -76,12 +76,17 @@ local function defenseTiles(output)
 	local fire, cold, lightning = output.FireResist, output.ColdResist, output.LightningResist
 	if fire and cold and lightning then
 		local allCapped = isCapped(output, "Fire") and isCapped(output, "Cold") and isCapped(output, "Lightning")
+		-- Chaos is shown with the elements: it lowers a lot of damage (poison, chaos hits, DoTs).
+		local chaosImmune = output.ChaosMaximumHitTaken == math.huge
+		local chaos = chaosImmune and "immune" or tostring(output.ChaosResist or 0)
+		local chaosNote = chaosImmune and "chaos immune" or ("chaos " .. theme.percent(output.ChaosResist or 0))
 		table.insert(tiles, {
 			label = "Resistances",
-			value = theme.esc("fire") .. fire .. theme.esc("muted") .. " / " .. theme.esc("cold") .. cold .. theme.esc("muted") .. " / " .. theme.esc("lightning") .. lightning,
-			note = allCapped and "all at or over cap" or "not all capped",
+			value = theme.esc("fire") .. fire .. theme.esc("muted") .. " / " .. theme.esc("cold") .. cold .. theme.esc("muted") .. " / " .. theme.esc("lightning") .. lightning
+				.. theme.esc("muted") .. " / " .. theme.esc("chaos") .. chaos,
+			note = (allCapped and "elements capped" or "elements not capped") .. ", " .. chaosNote,
 			noteColor = allCapped and colors.good or colors.bad,
-			keys = { "FireResist", "ColdResist", "LightningResist" },
+			keys = { "FireResist", "ColdResist", "LightningResist", "ChaosResist" },
 		})
 	end
 	local es, life = output.EnergyShield or 0, output.Life or 0
@@ -230,6 +235,49 @@ local function resources(output)
 	return rows
 end
 
+-- Ailments and other effects, with the output that says whether you avoid them: an avoid chance
+-- (100 means immune) or an immunity flag (nil when not immune; both games calculate them).
+-- Avoid chances a game doesn't calculate are left out (Scorch, Brittle and Sap are PoE1 only).
+local AILMENTS = {
+	{ "Bleeding", avoid = "BleedAvoidChance" },
+	{ "Corrupted Blood", immune = "CorruptedBloodImmunity" },
+	{ "Poison", avoid = "PoisonAvoidChance" },
+	{ "Ignite", avoid = "IgniteAvoidChance" },
+	{ "Chill", avoid = "ChillAvoidChance" },
+	{ "Freeze", avoid = "FreezeAvoidChance" },
+	{ "Shock", avoid = "ShockAvoidChance" },
+	{ "Scorch", avoid = "ScorchAvoidChance" },
+	{ "Brittle", avoid = "BrittleAvoidChance" },
+	{ "Sap", avoid = "SapAvoidChance" },
+	{ "Stun", avoid = "StunAvoidChance" },
+	{ "Blind", avoid = "BlindAvoidChance" },
+	{ "Curses", avoid = "CurseAvoidChance" },
+	{ "Impale", avoid = "ImpaleAvoidChance" },
+	{ "Silence", avoid = "SilenceAvoidChance" },
+	{ "Maim", immune = "MaimImmunity" },
+	{ "Hinder", immune = "HinderImmunity" },
+	{ "Knockback", immune = "KnockbackImmunity" },
+}
+
+-- { label, text, kind = "immune" | "avoid" | "none" } per ailment the game calculates.
+local function ailments(output)
+	local rows = { }
+	for _, entry in ipairs(AILMENTS) do
+		local value = output[entry.avoid or entry.immune]
+		if value ~= nil or entry.immune then
+			local chance = entry.avoid and (tonumber(value) or 0) or (value and 100 or 0)
+			if chance >= 100 then
+				table.insert(rows, { label = entry[1], text = "immune", kind = "immune" })
+			elseif chance > 0 then
+				table.insert(rows, { label = entry[1], text = theme.percent(chance) .. " avoid", kind = "avoid" })
+			else
+				table.insert(rows, { label = entry[1], text = "-", kind = "none" })
+			end
+		end
+	end
+	return rows
+end
+
 -- info: { skillName, isAttack, minionIsAttack, chaosInoculation, assumptions = { "3 power charges", ... } }
 local function totalDamage(output)
 	local parts = damageParts(output)
@@ -281,6 +329,7 @@ function overview.model(output, info)
 		},
 		insights = insightList,
 		resources = resources(output),
+		ailments = ailments(output),
 		gear = info.gear or { },
 	}
 end
@@ -647,6 +696,32 @@ local function drawResourceValue(row, right, y, buttons)
 	end
 end
 
+local AILMENT_COLORS = { immune = colors.good, avoid = colors.text, none = colors.faint }
+
+-- Two columns: each ailment and whether you are immune, avoid it sometimes, or not at all.
+local function drawAilments(model, x, y, w)
+	local rows = model.ailments or { }
+	if #rows == 0 then
+		return y
+	end
+	local perColumn = math.ceil(#rows / 2)
+	local h = 20 + 26 + 22 + perColumn * 22 + 10
+	SetDrawLayer(nil, 1)
+	card(x, y, w, h)
+	SetDrawLayer(nil, 2)
+	theme.text(x + 18, y + 16, 15, "UI BOLD", colors.text, "Ailments")
+	theme.text(x + 18, y + 40, 12, "UI", colors.faint, "Immune, or your chance to avoid each one.")
+	local colW = (w - 36 - 24) / 2
+	for index, row in ipairs(rows) do
+		local column = index > perColumn and 1 or 0
+		local cx = x + 18 + column * (colW + 24)
+		local ry = y + 66 + ((index - 1) % perColumn) * 22
+		theme.text(cx, ry, 14, "UI", colors.muted, row.label)
+		theme.text(cx + colW, ry, 14, "UI BOLD", AILMENT_COLORS[row.kind], row.text, "RIGHT_X")
+	end
+	return y + h + 14
+end
+
 local function drawSide(model, x, y, w, buttons, actions)
 	SetDrawLayer(nil, 2)
 	local cy = y
@@ -690,6 +765,7 @@ local function drawSide(model, x, y, w, buttons, actions)
 		end
 		cy = cy + h + 14
 	end
+	cy = drawAilments(model, x, cy, w)
 	return drawGear(model, x, cy, w, buttons, actions)
 end
 

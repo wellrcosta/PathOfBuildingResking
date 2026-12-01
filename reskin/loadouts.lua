@@ -111,7 +111,7 @@ function loadouts.drawButton(build, x, y, w, h)
 	local hovered = clicks:hovered(x, y, w, h)
 	theme.box(x, y, w, h, (hovered or state.open) and colors.track or colors.tile, state.open and colors.accent or "3D4B7A", 6)
 	local label = (exact and "" or "Tree: ") .. name
-	theme.text(x + 8, y + 3, 14, "UI", colors.text, ui.fit(14, "UI", label, w - 30))
+	ui.fitted(x + 8, y + 3, 14, "UI", colors.text, label, w - 30)
 	theme.text(x + w - 10, y + 3, 14, "UI", colors.muted, "v", "RIGHT_X")
 	clicks:add({ x = x, y = y, w = w, h = h }, function()
 		state.open = not state.open
@@ -152,7 +152,7 @@ function loadouts.drawMenu(build)
 			theme.rect(rect.x, rect.y, rect.w, rect.h, active and "3A2C0E" or colors.tile, 6)
 		end
 		local tagsW = 196
-		theme.text(rect.x + 8, ry + 7, 14, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, ui.fit(14, "UI", step.name, rect.w - tagsW - 20))
+		ui.fitted(rect.x + 8, ry + 7, 14, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, step.name, rect.w - tagsW - 20)
 		drawPartTags(step, rect.x + rect.w - tagsW, ry + 6)
 		clicks:add(rect, function()
 			loadouts.apply(build, step)

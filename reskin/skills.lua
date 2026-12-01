@@ -384,8 +384,7 @@ local function drawSectionTitle(build, section, x, y, width)
 	end
 	local titleW = theme.width(14, "UI BOLD", section.title)
 	local socketsW = item.sockets and #item.sockets * 20 or 0
-	local name = ui.fit(14, "UI", item.title or item.name, width - titleW - socketsW - 20)
-	theme.text(x + titleW + 8, y, 14, "UI", RARITY_COLORS[item.rarity] or colors.text, name)
+	ui.fitted(x + titleW + 8, y, 14, "UI", RARITY_COLORS[item.rarity] or colors.text, item.title or item.name, width - titleW - socketsW - 20)
 	drawSocketDots(item, x + width - socketsW, y + 2)
 	return y + 26
 end
@@ -407,7 +406,7 @@ local function drawGroupCard(build, entry, x, y, width)
 		theme.text(x + width - 37, y + 12, 12, "UI BOLD", colors.accentText, "Main", "CENTER_X")
 		titleWidth = titleWidth - 60
 	end
-	theme.text(x + 14, y + 10, 15, "UI BOLD", group.enabled and colors.text or colors.faint, ui.fit(15, "UI BOLD", groupTitle(group), titleWidth))
+	ui.fitted(x + 14, y + 10, 15, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(group), titleWidth)
 	-- One dot per gem, in its color: supports smaller than skills.
 	local dx = x + 14
 	for _, gem in ipairs(group.gemList) do
@@ -415,7 +414,7 @@ local function drawGroupCard(build, entry, x, y, width)
 		theme.rect(dx, y + 40 - size / 2, size, size, gemColor(gem), size / 2)
 		dx = dx + size + 5
 	end
-	theme.text(dx + 6, y + 33, 13, "UI", colors.muted, ui.fit(13, "UI", groupMeta(build, group), x + width - dx - 20))
+	ui.fitted(dx + 6, y + 33, 13, "UI", colors.muted, groupMeta(build, group), x + width - dx - 20)
 	clicks:add({ x = x, y = y, w = width, h = height }, function()
 		selectGroup(build, group)
 	end)
@@ -455,12 +454,12 @@ local function drawHeader(build, group, x, y, width)
 		theme.text(cx, y + 54, 14, "UI", colors.muted, "Pick one on the left, or start a new one.")
 		return
 	end
-	theme.text(cx, y + 16, 24, "UI DISPLAY", group.enabled and colors.text or colors.faint, ui.fit(24, "UI DISPLAY", groupTitle(group), inner))
+	ui.fitted(cx, y + 16, 24, "UI DISPLAY", group.enabled and colors.text or colors.faint, groupTitle(group), inner)
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
 	local output = build.calcsTab.mainOutput or { }
 	local subtitle = isMain and (theme.number(output.CombinedDPS or output.TotalDPS or 0) .. " damage per second. This is your main skill.") or groupMeta(build, group)
-	theme.text(cx, y + 48, 14, "UI", colors.muted, ui.fit(14, "UI", subtitle, inner))
+	ui.fitted(cx, y + 48, 14, "UI", colors.muted, subtitle, inner)
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
 		build.mainSocketGroup = index

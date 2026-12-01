@@ -437,6 +437,7 @@ local function resistSegments(output)
 		segment(string.format("%d", output.FireResist), "FireResist", colors.fire),
 		segment(string.format("%d", output.ColdResist or 0), "ColdResist", colors.cold),
 		segment(string.format("%d", output.LightningResist or 0), "LightningResist", colors.lightning),
+		segment(string.format("%d", output.ChaosResist or 0), "ChaosResist", colors.chaos),
 	})
 end
 
@@ -460,8 +461,8 @@ local function panelRows(output)
 	add("Effective hit pool", output.TotalEHP and theme.number(output.TotalEHP), "EHP")
 	add("Life", output.Life and theme.number(output.Life), "Life")
 	add("Energy shield", output.EnergyShield and output.EnergyShield > 0 and theme.number(output.EnergyShield), "EnergyShield")
+	-- Fire / cold / lightning / chaos: chaos sits with the others, it matters as much.
 	add("Resistances", resistSegments(output))
-	add("Chaos resistance", output.ChaosResist and theme.percent(output.ChaosResist), "ChaosResist")
 	add("Block", output.BlockChance and joined({
 		segment(theme.percent(output.BlockChance), "Block"),
 		segment(theme.percent(output.SpellBlockChance or 0), "SpellBlock"),
