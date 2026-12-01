@@ -1,0 +1,492 @@
+-- The app frame around every build tab: a taller top bar (PoB's own controls, rearranged),
+-- a row of tabs, and the "Your build" panel on the right that can be hidden. PoB's tabs are
+-- drawn into the space left over instead of the fixed 312 px sidebar layout.
+
+local theme = require("reskin.theme")
+local popover = require("reskin.popover")
+local colors = theme.colors
+
+local shell = { }
+
+local HEADER_HEIGHT = 128
+local NAV_Y = 88
+local PANEL_WIDTH = 290
+local RAIL_WIDTH = 44
+local PANEL_PAD = 20
+local CHROME_COLOR = "131A33"
+-- PoB's main skill label sits 80 px below the sidebar anchor.
+local MAIN_SKILL_LABEL_OFFSET = 80
+local PANEL_CONTROL_WIDTH = PANEL_WIDTH - PANEL_PAD * 2
+
+local NAV_ITEMS = {
+	{ "OVERVIEW", "Overview" },
+	{ "TREE", "Passive tree" },
+	{ "SKILLS", "Skills" },
+	{ "ITEMS", "Items" },
+	{ "CALCS", "Stats" },
+	{ "CONFIG", "Assumptions" },
+	{ "NOTES", "Notes" },
+	false, -- the rest goes to the right
+	{ "PARTY", "Party" },
+	{ "COMPARE", "Side by side" },
+	{ "IMPORT", "Import / Export" },
+	{ "GUIDE", "Compare with a guide", accent = true },
+}
+
+local TAB_FIELDS = { "importTab", "notesTab", "partyTab", "configTab", "treeTab", "skillsTab", "itemsTab", "calcsTab", "compareTab" }
+local SIDEBAR_BUTTONS = { "modeImport", "modeNotes", "modeConfig", "modeTree", "modeSkills", "modeItems", "modeCalcs", "modeParty", "modeCompare" }
+
+local state = { panelHidden = false, statsPanelOpen = false, buttons = { }, afterBuild = false, toastPending = false, toastSeen = false }
+local OFFSCREEN = -4000
+
+-- The panel starts collapsed on Stats, which needs the width; elsewhere it follows the
+-- user's choice.
+local function isStats()
+	local build = main.modes and main.modes.BUILD
+	return main.mode == "BUILD" and build and build.viewMode == "CALCS"
+end
+
+local function panelHidden()
+	if isStats() then
+		return not state.statsPanelOpen
+	end
+	return state.panelHidden
+end
+
+local function setPanelHidden(hidden)
+	if isStats() then
+		state.statsPanelOpen = not hidden
+	else
+		state.panelHidden = hidden
+	end
+end
+
+function shell.panelWidth()
+	return panelHidden() and RAIL_WIDTH or PANEL_WIDTH
+end
+
+-- Where tab content goes: everything below the header and left of the panel.
+function shell.viewport()
+	return {
+		x = 0,
+		y = HEADER_HEIGHT,
+		width = main.screenW - shell.panelWidth(),
+		height = main.screenH - HEADER_HEIGHT,
+	}
+end
+
+local function hit(button, x, y)
+	return x >= button.x and y >= button.y and x < button.x + button.w and y < button.y + button.h
+end
+
+-- In a build PoB paints its 32 px top bar, its sidebar background, and a box behind the app
+-- controls in the bottom-left corner. Those exact rectangles are skipped; the shell paints
+-- its own frame instead.
+local function isPobChrome(x, y, w, h)
+	local screenW, screenH = main.screenW, main.screenH
+	return (x == 0 and y == 0 and w == screenW and h == 28)
+		or (x == 0 and y == 28 and w == screenW and h == 4)
+		or (x == screenW / 2 - 2 and y == 0 and w == 4 and h == 28)
+		or (x == 0 and y == 32 and w == 308 and h == screenH - 32)
+		or (x == 308 and y == 32 and w == 4 and h == screenH - 32)
+		or (x == 0 and (w == 312 or w == 308) and (h == 58 or h == 54) and y + h == screenH)
+end
+
+-- Toasts ("No update available"...) are drawn by Main after the build's frame, as a box at
+-- x = 0 and text at x = 4. In a build they move to the bottom of the panel, next to their
+-- Dismiss button; while the panel is hidden they wait off screen.
+local function panelLeft()
+	return panelHidden() and OFFSCREEN or main.screenW - PANEL_WIDTH
+end
+
+local function isToastBox(x, w)
+	return state.afterBuild and x == 0 and (w == 312 or w == 308)
+end
+
+function shell.installChromeFilter()
+	local rawDrawImage, rawDrawString = DrawImage, DrawString
+	function DrawImage(handle, x, y, w, h, ...)
+		if handle == nil and main.mode == "BUILD" then
+			if isToastBox(x, w) and not isPobChrome(x, y, w, h) then
+				state.toastSeen = true
+				return rawDrawImage(handle, panelLeft(), y, PANEL_WIDTH, h, ...)
+			elseif isPobChrome(x, y, w, h) then
+				return
+			end
+		end
+		return rawDrawImage(handle, x, y, w, h, ...)
+	end
+	function DrawString(left, top, align, height, font, text)
+		if state.afterBuild and left == 4 and main.mode == "BUILD" then
+			left = panelLeft() + PANEL_PAD
+		end
+		return rawDrawString(left, top, align, height, font, text)
+	end
+end
+
+-- Called at the start of Main's frame, before the build's frame runs.
+function shell.beginFrame()
+	state.afterBuild = false
+	state.toastPending = state.toastSeen
+	state.toastSeen = false
+end
+
+-- Point counters ("120 / 123   8 / 8" in PoE1, four pairs in PoE2) become labelled chips.
+local POINT_LABELS = {
+	[2] = { "passives", "ascendancy" },
+	[4] = { "passives", "weapon set I", "weapon set II", "ascendancy" },
+}
+
+local function pointChips(str)
+	local chips = { }
+	for used, max in StripEscapes(str or ""):gmatch("(%d+)%s*/%s*(%d+)") do
+		table.insert(chips, { used = tonumber(used), max = tonumber(max) })
+	end
+	local labels = POINT_LABELS[#chips] or { }
+	for index, chip in ipairs(chips) do
+		chip.title = string.format("%d / %d %s", chip.used, chip.max, labels[index] or "points")
+		local left = chip.max - chip.used
+		chip.note = left > 0 and (left .. (left == 1 and " point left" or " points left")) or left == 0 and "all spent" or (-left .. " too many")
+		chip.width = math.max(theme.width(14, "UI BOLD", chip.title), theme.width(12, "UI", chip.note)) + 24
+		chip.style = left > 0 and "open" or left == 0 and "done" or "over"
+	end
+	return chips
+end
+
+local CHIP_STYLES = {
+	open = { fill = "33260C", border = "7A5A1A", title = "FFD47A", note = colors.warn },
+	done = { fill = colors.tile, border = colors.line, title = colors.text, note = colors.good },
+	over = { fill = "2E1A22", border = "7A2E2A", title = colors.bad, note = colors.bad },
+}
+local CHIP_GAP = 8
+
+local function pointsWidth(control)
+	local width = 0
+	for _, chip in ipairs(pointChips(control.str)) do
+		width = width + chip.width + CHIP_GAP
+	end
+	return math.max(0, width - CHIP_GAP)
+end
+
+local pointsTooltip
+local function drawPoints(control)
+	local x, y = control:GetPos()
+	for _, chip in ipairs(pointChips(control.str)) do
+		local style = CHIP_STYLES[chip.style]
+		theme.box(x, y, chip.width, control.height, style.fill, style.border, 8)
+		theme.text(x + 12, y + 3, 14, "UI BOLD", style.title, chip.title)
+		theme.text(x + 12, y + 21, 12, "UI", style.note, chip.note)
+		x = x + chip.width + CHIP_GAP
+	end
+	if control:IsMouseInBounds() and control.req then
+		pointsTooltip = pointsTooltip or theme.newControl("Tooltip")
+		if pointsTooltip:CheckForUpdate(control.req) then
+			pointsTooltip:AddLine(16, control.req)
+		end
+		SetDrawLayer(nil, 100)
+		local cx, cy = control:GetPos()
+		local w, h = control:GetSize()
+		pointsTooltip:Draw(cx, cy, w, h, main.viewPort)
+		SetDrawLayer(nil, 0)
+	end
+end
+
+local function place(control, x, y, width, height)
+	if not control then
+		return
+	end
+	control:SetAnchor("TOPLEFT", nil, "TOPLEFT", x, y)
+	control.width = width or control.width
+	control.height = height or control.height
+end
+
+local function rightEdge()
+	return main.screenW - 16
+end
+
+local function layoutTopBar(build)
+	local c = build.controls
+	place(c.back, 16, 14, 84, 30)
+	c.back.label = "< Builds"
+	c.buildName.shown = false
+	place(c.saveAs, function() return rightEdge() - 96 end, 14, 96, 30)
+	c.saveAs.label = "Save as..."
+	place(c.save, function() return rightEdge() - 96 - 8 - 64 end, 14, 64, 30)
+	place(c.pointDisplay, function() return rightEdge() - 96 - 8 - 64 - 16 - pointsWidth(c.pointDisplay) end, 10, nil, 38)
+	c.pointDisplay.width = pointsWidth
+	c.pointDisplay.Draw = drawPoints
+	-- Second row: who the character is, then the level.
+	local rowY, rowH = 54, 22
+	place(c.classDrop, 116, rowY, 110, rowH)
+	for _, name in ipairs({ "ascendDrop", "secondaryAscendDrop", "buildLoadouts", "levelScalingButton", "characterLevel" }) do
+		if c[name] then
+			c[name].height = rowH
+		end
+	end
+	c.levelScalingButton:SetAnchor("LEFT", c.buildLoadouts, "RIGHT", 16, 0)
+	c.characterLevel.width = 124
+end
+
+local function layoutPanel(build)
+	local c = build.controls
+	build.anchorSideBar.x = function()
+		return panelLeft() + PANEL_PAD
+	end
+	build.anchorSideBar.y = HEADER_HEIGHT + 52 - MAIN_SKILL_LABEL_OFFSET
+	for _, name in ipairs(SIDEBAR_BUTTONS) do
+		if c[name] then
+			c[name].shown = false
+		end
+	end
+	for _, control in pairs(c) do
+		if control.width == 300 then
+			control.width = PANEL_CONTROL_WIDTH
+		end
+	end
+	if c.mainSkillMinion then
+		c.mainSkillMinion.width = PANEL_CONTROL_WIDTH - 122
+	end
+	c.statBox.shown = false
+	c.warnings.shown = false
+end
+
+-- Tabs draw into the shell's viewport, whatever buildMode:OnFrame passes them.
+local function redirectTabs(build)
+	for _, field in ipairs(TAB_FIELDS) do
+		local tab = build[field]
+		if tab then
+			local classDraw = tab.Draw
+			tab.Draw = function(self, _, inputEvents)
+				return classDraw(self, shell.viewport(), inputEvents)
+			end
+		end
+	end
+end
+
+-- PoB's app controls (Options, About, update check, version) sit at the bottom of the old
+-- sidebar. In a build they move to the bottom of the panel; elsewhere they stay put.
+function shell.attachAppControls()
+	local anchor = main.anchorMain
+	anchor.x = function()
+		if main.mode ~= "BUILD" then
+			return 4
+		end
+		return panelLeft() + PANEL_PAD
+	end
+end
+
+function shell.setup(build)
+	layoutTopBar(build)
+	layoutPanel(build)
+	redirectTabs(build)
+end
+
+-- Clicks on the shell's own buttons (tabs, hide/show) are handled and consumed here.
+function shell.input(inputEvents)
+	local cursorX, cursorY = GetCursorPos()
+	for id, event in ipairs(inputEvents) do
+		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
+			for _, button in ipairs(state.buttons) do
+				if hit(button, cursorX, cursorY) then
+					button.onClick()
+					inputEvents[id] = nil
+					return
+				end
+			end
+		end
+	end
+end
+
+local function addButton(x, y, w, h, onClick)
+	table.insert(state.buttons, { x = x, y = y, w = w, h = h, onClick = onClick })
+end
+
+local function drawNav(build)
+	local x = 16
+	local rightItems = { }
+	local left = true
+	for _, item in ipairs(NAV_ITEMS) do
+		if not item then
+			left = false
+		elseif left then
+			x = x + shell.drawTab(build, item, x) + 4
+		else
+			table.insert(rightItems, item)
+		end
+	end
+	local rx = main.screenW - 16
+	for index = #rightItems, 1, -1 do
+		local item = rightItems[index]
+		rx = rx - shell.tabWidth(item)
+		shell.drawTab(build, item, rx)
+		rx = rx - 4
+	end
+end
+
+function shell.tabWidth(item)
+	return theme.width(15, "UI BOLD", item[2]) + 28
+end
+
+function shell.drawTab(build, item, x)
+	local width = shell.tabWidth(item)
+	local active = build.viewMode == item[1]
+	local hover = hit({ x = x, y = NAV_Y, w = width, h = HEADER_HEIGHT - NAV_Y }, GetCursorPos())
+	local color = item.accent and colors.accent or (active or hover) and colors.text or colors.muted
+	theme.text(x + 14, NAV_Y + 11, 15, active and "UI BOLD" or "UI", color, item[2])
+	if active then
+		theme.rect(x + 8, HEADER_HEIGHT - 3, width - 16, 3, colors.accent)
+	end
+	addButton(x, NAV_Y, width, HEADER_HEIGHT - NAV_Y, function()
+		build.viewMode = item[1]
+	end)
+	return width
+end
+
+local function drawHeader(build)
+	local screenW = main.screenW
+	SetDrawLayer(5, -10)
+	theme.rect(0, 0, screenW, HEADER_HEIGHT, CHROME_COLOR)
+	theme.rect(0, HEADER_HEIGHT - 1, screenW, 1, colors.line)
+	SetDrawLayer(5, 1)
+	local name = build.buildName or ""
+	theme.text(116, 10, 26, "UI DISPLAY", colors.text, name)
+	if build.unsaved then
+		local x = 116 + theme.width(26, "UI DISPLAY", name) + 14
+		theme.rect(x, 24, 8, 8, colors.warn, 4)
+		theme.text(x + 14, 19, 13, "UI", colors.warn, "Unsaved changes")
+	end
+	drawNav(build)
+end
+
+-- Rows of the "Your build" panel, read from PoB's main output. Missing stats are skipped,
+-- so the same list works for PoE1 and PoE2. Each row is a list of segments; a segment with
+-- a key explains itself on hover (reskin.popover).
+local SEPARATOR = { text = " / ", color = colors.muted }
+
+local function segment(text, key, color)
+	return { text = text, key = key, color = color or colors.text }
+end
+
+local function joined(parts)
+	local segments = { }
+	for index, part in ipairs(parts) do
+		if index > 1 then
+			table.insert(segments, SEPARATOR)
+		end
+		table.insert(segments, part)
+	end
+	return segments
+end
+
+local function resistSegments(output)
+	if not output.FireResist then
+		return nil
+	end
+	return joined({
+		segment(string.format("%d", output.FireResist), "FireResist", colors.fire),
+		segment(string.format("%d", output.ColdResist or 0), "ColdResist", colors.cold),
+		segment(string.format("%d", output.LightningResist or 0), "LightningResist", colors.lightning),
+	})
+end
+
+local function poolText(output, pool)
+	local free, total = output[pool .. "Unreserved"], output[pool]
+	return free and total and string.format("%s of %s", theme.number(free), theme.number(total))
+end
+
+local function panelRows(output)
+	local rows = { }
+	local function add(label, value, key)
+		if type(value) == "table" then
+			table.insert(rows, { label, segments = value })
+		elseif value then
+			table.insert(rows, { label, segments = { segment(value, key) } })
+		end
+	end
+	local damage = output.CombinedDPS or output.TotalDPS
+	add("Damage per second", damage and theme.number(damage), "Damage")
+	add("Crit chance", output.CritChance and theme.percent(output.CritChance), "CritChance")
+	add("Effective hit pool", output.TotalEHP and theme.number(output.TotalEHP), "EHP")
+	add("Life", output.Life and theme.number(output.Life), "Life")
+	add("Energy shield", output.EnergyShield and output.EnergyShield > 0 and theme.number(output.EnergyShield), "EnergyShield")
+	add("Resistances", resistSegments(output))
+	add("Chaos resistance", output.ChaosResist and theme.percent(output.ChaosResist), "ChaosResist")
+	add("Block", output.BlockChance and joined({
+		segment(theme.percent(output.BlockChance), "Block"),
+		segment(theme.percent(output.SpellBlockChance or 0), "SpellBlock"),
+	}))
+	add("Mana free", poolText(output, "Mana"), "Mana")
+	add("Spirit free", poolText(output, "Spirit"), "Spirit")
+	add("Attributes", output.Str and joined({
+		segment(string.format("%d", output.Str), "Str"),
+		segment(string.format("%d", output.Dex or 0), "Dex"),
+		segment(string.format("%d", output.Int or 0), "Int"),
+	}))
+	return rows
+end
+
+-- Draws segments right-aligned at `right`; keyed ones become hover areas.
+local function drawSegments(segments, right, y)
+	local width = 0
+	for _, part in ipairs(segments) do
+		part.width = theme.width(14, "UI BOLD", part.text)
+		width = width + part.width
+	end
+	local x = right - width
+	for _, part in ipairs(segments) do
+		theme.text(x, y, 14, "UI BOLD", part.color, part.text)
+		if part.key then
+			popover.area(part.key, x - 2, y - 4, part.width + 4, 24)
+		end
+		x = x + part.width
+	end
+end
+
+local function drawRail(x, y)
+	theme.box(x + 8, y + 12, 28, 28, colors.tile, "3D4B7A", 6)
+	theme.text(x + 22, y + 16, 15, "UI BOLD", colors.text, "<", "CENTER_X")
+	if state.toastPending then
+		theme.rect(x + 30, y + 8, 10, 10, colors.accent, 5)
+	end
+	addButton(x + 8, y + 12, 28, 28, function() setPanelHidden(false) end)
+end
+
+local function drawPanel(build)
+	local width = shell.panelWidth()
+	local x, y = main.screenW - width, HEADER_HEIGHT
+	SetDrawLayer(5, -10)
+	theme.rect(x, y, width, main.screenH - y, CHROME_COLOR)
+	theme.rect(x, y, 1, main.screenH - y, colors.line)
+	SetDrawLayer(5, 1)
+	if panelHidden() then
+		return drawRail(x, y)
+	end
+	local inner = width - PANEL_PAD * 2
+	theme.text(x + PANEL_PAD, y + 16, 16, "UI BOLD", colors.text, "Your build")
+	local hideW = theme.width(13, "UI", "Hide >") + 16
+	theme.text(x + width - PANEL_PAD - hideW + 8, y + 18, 13, "UI", colors.muted, "Hide >")
+	addButton(x + width - PANEL_PAD - hideW, y + 12, hideW, 26, function() setPanelHidden(true) end)
+	local _, rowY = build.controls.statBoxAnchor:GetPos()
+	rowY = rowY + 14
+	local output = build.calcsTab.mainOutput or { }
+	for _, row in ipairs(panelRows(output)) do
+		theme.text(x + PANEL_PAD, rowY, 14, "UI", colors.muted, row[1])
+		drawSegments(row.segments, x + PANEL_PAD + inner, rowY)
+		theme.rect(x + PANEL_PAD, rowY + 26, inner, 1, "222C4D")
+		rowY = rowY + 34
+	end
+end
+
+function shell.draw(build)
+	state.buttons = { }
+	drawHeader(build)
+	drawPanel(build)
+	SetDrawLayer(5, 0)
+	state.afterBuild = true
+end
+
+-- Exposed for tests.
+shell.pointChips = pointChips
+shell.panelRows = panelRows
+
+return shell

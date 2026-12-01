@@ -1,0 +1,78 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest supported Ubuntu runner: an older glibc keeps the Linux binary portable.
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches Cargo.toml version
+        if: startsWith(github.ref, 'refs/tags/v')
+        # The in-app update notice compares the release tag with CARGO_PKG_VERSION.
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version"; exit 1; }
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Fetch Path of Building (latest release)
+        run: |
+          scripts/fetch-upstream.sh poe1
+          scripts/fetch-upstream.sh poe2
+
+      - run: cargo test --release
+      - run: cargo build --release
+
+      - name: Package
+        run: |
+          name="PathOfBuildingResking-${GITHUB_REF_NAME//\//-}-${{ matrix.platform }}"
+          scripts/package.sh dist
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            (cd dist && 7z a -tzip "../$name.zip" .)
+          else
+            tar -czf "$name.tar.gz" -C dist .
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            *.zip
+            *.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

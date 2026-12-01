@@ -1,0 +1,2 @@
+# Scripts run in Git Bash on Windows CI: CRLF breaks them.
+*.sh text eol=lf

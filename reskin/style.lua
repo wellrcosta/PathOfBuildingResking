@@ -1,0 +1,107 @@
+-- App-wide restyle of PoB's own UI, without touching its layout code:
+-- - solid fills drawn in PoB's UI grays (backgrounds, borders, hover) map onto the reskin's
+--   navy palette. Image tints and text colors are left alone, so tree art, item art and
+--   PoB's color-coded text look exactly as before.
+-- - PoB's "VAR" / "VAR BOLD" text uses the reskin's TrueType UI font. It is about 12%
+--   narrower at the same line height, so nothing that PoB sized for "VAR" overflows.
+
+local style = { }
+
+-- Gray level (0..1) -> palette color, linearly interpolated. Grays above the last stop
+-- (light text-like fills, white) are not remapped.
+local GRAY_STOPS = {
+	{ 0.00, 0x10, 0x16, 0x2E },
+	{ 0.05, 0x11, 0x18, 0x33 },
+	{ 0.10, 0x15, 0x1D, 0x3A },
+	{ 0.20, 0x1C, 0x26, 0x47 },
+	{ 0.33, 0x2B, 0x37, 0x60 },
+	{ 0.50, 0x4A, 0x57, 0x84 },
+	{ 0.66, 0x7A, 0x86, 0xAE },
+	{ 0.75, 0x9A, 0xA4, 0xC6 },
+}
+local MAX_GRAY = GRAY_STOPS[#GRAY_STOPS][1] + 0.001
+
+local FONT_MAP = { ["VAR"] = "UI", ["VAR BOLD"] = "UI BOLD" }
+
+local function paletteFor(gray)
+	for i = 2, #GRAY_STOPS do
+		local low, high = GRAY_STOPS[i - 1], GRAY_STOPS[i]
+		if gray <= high[1] + 0.0005 then
+			local t = math.max(0, math.min(1, (gray - low[1]) / (high[1] - low[1])))
+			return (low[2] + (high[2] - low[2]) * t) / 255, (low[3] + (high[3] - low[3]) * t) / 255, (low[4] + (high[4] - low[4]) * t) / 255
+		end
+	end
+end
+
+-- Exposed for tests: the fill color a PoB gray turns into, or nil when it stays as is.
+-- PoB draws its layout dividers (top bar edge, sidebar edge, tree bottom bar) in 0.85 gray.
+local DIVIDER_GRAY, DIVIDER = 0.85, { 0x3D / 255, 0x4B / 255, 0x7A / 255 }
+
+function style.mapGray(r, g, b)
+	if type(r) ~= "number" or r ~= g or r ~= b then
+		return nil
+	end
+	if math.abs(r - DIVIDER_GRAY) < 0.001 then
+		return DIVIDER[1], DIVIDER[2], DIVIDER[3]
+	end
+	if r < 0 or r > MAX_GRAY then
+		return nil
+	end
+	return paletteFor(r)
+end
+
+function style.apply(clearColor)
+	local rawSetDrawColor, rawDrawImage, rawDrawImageQuad = SetDrawColor, DrawImage, DrawImageQuad
+	local rawDrawString, rawDrawStringWidth, rawDrawStringCursorIndex = DrawString, DrawStringWidth, DrawStringCursorIndex
+
+	-- The color PoB asked for, kept so fills can be remapped at draw time.
+	local current = { 1, 1, 1, 1 }
+
+	function SetDrawColor(r, g, b, a)
+		if type(r) == "number" then
+			current[1], current[2], current[3], current[4] = r, g, b, a or 1
+		else
+			current[1] = nil -- escape-string colors are never UI grays
+		end
+		return rawSetDrawColor(r, g, b, a)
+	end
+
+	local function withFillColor(draw, handle, ...)
+		local mr, mg, mb
+		if handle == nil and current[1] then
+			mr, mg, mb = style.mapGray(current[1], current[2], current[3])
+		end
+		if not mr then
+			return draw(handle, ...)
+		end
+		rawSetDrawColor(mr, mg, mb, current[4])
+		draw(handle, ...)
+		rawSetDrawColor(current[1], current[2], current[3], current[4])
+	end
+
+	function DrawImage(handle, ...)
+		return withFillColor(rawDrawImage, handle, ...)
+	end
+
+	function DrawImageQuad(handle, ...)
+		return withFillColor(rawDrawImageQuad, handle, ...)
+	end
+
+	function DrawString(left, top, align, height, font, text)
+		return rawDrawString(left, top, align, height, FONT_MAP[font] or font, text)
+	end
+
+	function DrawStringWidth(height, font, text)
+		return rawDrawStringWidth(height, FONT_MAP[font] or font, text)
+	end
+
+	function DrawStringCursorIndex(height, font, text, x, y)
+		return rawDrawStringCursorIndex(height, FONT_MAP[font] or font, text, x, y)
+	end
+
+	if clearColor then
+		SetClearColor(clearColor[1], clearColor[2], clearColor[3])
+	end
+end
+
+return style

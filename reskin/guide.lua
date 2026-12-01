@@ -1,0 +1,580 @@
+-- "Compare with a guide": loads a guide build next to yours and explains where the gap in
+-- damage and defense comes from. Each difference is measured with PoB's calculator on YOUR
+-- build by changing only that one thing (the guide's assumptions, one item slot, the tree).
+
+local theme = require("reskin.theme")
+local assumptions = require("reskin.assumptions")
+local colors = theme.colors
+
+local guide = { }
+
+local PAD = 24
+local MAX_NOTABLES_MEASURED = 30
+local MIN_GAIN = 0.01
+
+local function metrics(output)
+	return {
+		damage = output.CombinedDPS or output.TotalDPS or 0,
+		defense = output.TotalEHP or 0,
+	}
+end
+
+-- The guide's numbers, set while analyzing: a build with no damage at all (nothing to grow by
+-- a percentage) measures gains as a share of the guide's instead.
+local guideBase
+
+local function gainOver(base, output)
+	local now = metrics(output)
+	local gain = { ofGuide = { } }
+	for _, key in ipairs({ "damage", "defense" }) do
+		if base[key] > 0 then
+			gain[key] = now[key] / base[key] - 1
+		elseif guideBase and guideBase[key] > 0 then
+			gain[key] = now[key] / guideBase[key]
+			gain.ofGuide[key] = true
+		else
+			gain[key] = 0
+		end
+	end
+	return gain
+end
+
+local function decodeCode(code)
+	code = code:gsub("%s", "")
+	local xmlText = Inflate(common.base64.decode(code:gsub("-", "+"):gsub("_", "/")))
+	return xmlText
+end
+
+-- Loads a guide from a build code or a build site link (pobb.in, poe.ninja...).
+-- onDone(xmlText) or onDone(nil, message).
+function guide.fetch(text, onDone)
+	text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if text == "" then
+		return onDone(nil, "The clipboard is empty. Copy the guide's build code or link first.")
+	end
+	for _, site in ipairs(buildSites.websiteList) do
+		if text:match(site.matchURL) then
+			buildSites.DownloadBuild(text, site, function(ok, body)
+				if not ok then
+					return onDone(nil, "Could not download the build: " .. tostring(body))
+				end
+				local xmlText = decodeCode(body)
+				onDone(xmlText, xmlText and nil or "The downloaded build could not be read.")
+			end)
+			return
+		end
+	end
+	local xmlText = decodeCode(text)
+	if not xmlText then
+		return onDone(nil, "The clipboard does not hold a build code or a supported build link.")
+	end
+	onDone(xmlText)
+end
+
+-- The most recently saved builds in PoB's build folder (top level), newest first.
+function guide.recentBuilds(limit, excludePath)
+	local builds = { }
+	local handle = main.buildPath and NewFileSearch(main.buildPath .. "*.xml")
+	while handle do
+		local fileName = handle:GetFileName()
+		local path = main.buildPath .. fileName
+		if path ~= excludePath then
+			table.insert(builds, { name = fileName:gsub("%.xml$", ""), path = path, modified = handle:GetFileModifiedTime() or 0 })
+		end
+		if not handle:NextFile() then
+			break
+		end
+	end
+	table.sort(builds, function(a, b) return a.modified > b.modified end)
+	return { unpack(builds, 1, limit) }
+end
+
+function guide.loadFile(path)
+	local file = io.open(path, "r")
+	if not file then
+		return nil
+	end
+	local xmlText = file:read("*a")
+	file:close()
+	return xmlText
+end
+
+function guide.load(xmlText, label)
+	return theme.newControl("CompareEntry", xmlText, label or "Guide")
+end
+
+-- Measures the build with the guide's assumption options switched on, then restores them.
+local function measureAssumptions(build, entry, base)
+	local mine, theirs = build.configTab.input, entry.configTab.input
+	local changes = { }
+	for _, varData in ipairs(assumptions.options()) do
+		local guideValue = theirs[varData.var]
+		if assumptions.isAssumed(varData, guideValue) and mine[varData.var] ~= guideValue then
+			table.insert(changes, { var = varData.var, value = guideValue, label = assumptions.label(varData, guideValue) })
+		end
+	end
+	if #changes == 0 then
+		return nil
+	end
+	local overrides = { }
+	for _, change in ipairs(changes) do
+		overrides[change.var] = change.value
+	end
+	local gain, err = assumptions.withInputs(build, overrides, function(output)
+		return gainOver(base, output)
+	end)
+	if not gain then
+		ConPrintf("Guide: measuring assumptions failed: %s", tostring(err))
+		return nil
+	end
+	local labels = { }
+	for index = 1, math.min(4, #changes) do
+		table.insert(labels, changes[index].label)
+	end
+	local more = #changes > 4 and (" and " .. (#changes - 4) .. " more") or ""
+	return {
+		category = "Assumptions",
+		title = #changes == 1 and "The guide counts a buff you have turned off" or ("The guide counts " .. #changes .. " buffs or conditions you have turned off"),
+		detail = table.concat(labels, ", ") .. more .. ". Use them only if you really keep them up in the game.",
+		gain = gain,
+		action = "copyAssumptions",
+		actionLabel = "Copy guide settings",
+		changes = changes,
+	}
+end
+
+local function itemKey(item)
+	return item and ((item.title or item.name or "") .. "|" .. (item.baseName or "")) or nil
+end
+
+local function measureItems(build, entry, calcFunc, base)
+	local rows = { }
+	for _, slot in ipairs(build.itemsTab.orderedSlots or { }) do
+		local slotName = slot.slotName
+		local guideSlot = entry.itemsTab.slots[slotName]
+		local guideItem = guideSlot and guideSlot.selItemId and entry.itemsTab.items[guideSlot.selItemId]
+		local myItem = slot.selItemId and build.itemsTab.items[slot.selItemId]
+		if guideItem and not slot.nodeId and not slotName:find("Swap") and itemKey(guideItem) ~= itemKey(myItem) then
+			local ok, output = pcall(calcFunc, { repSlotName = slotName, repItem = guideItem })
+			if ok and output then
+				local gain = gainOver(base, output)
+				if gain.damage >= MIN_GAIN or gain.defense >= MIN_GAIN then
+					local mine = myItem and (myItem.title or myItem.name) or "nothing"
+					table.insert(rows, {
+						category = "Items",
+						title = slot.label .. ": the guide uses " .. (guideItem.title or guideItem.name),
+						detail = "You have " .. mine .. " there.",
+						gain = gain,
+						action = "ITEMS",
+						actionLabel = "Open items",
+						item = guideItem,
+						slotName = slotName,
+					})
+				end
+			end
+		end
+	end
+	return rows
+end
+
+local function measureTree(build, entry, calcFunc, base)
+	local mySpec, guideSpec = build.spec, entry.spec
+	if not (mySpec and guideSpec) then
+		return nil
+	end
+	if mySpec.treeVersion ~= guideSpec.treeVersion then
+		return {
+			category = "Passive tree",
+			title = "The guide uses another passive tree version",
+			detail = string.format("Yours is %s, the guide's is %s, so the trees can't be compared node by node. Switch the version on the tree tab to match.",
+				(tostring(mySpec.treeVersion):gsub("_", ".")), (tostring(guideSpec.treeVersion):gsub("_", "."))),
+			action = "TREE",
+			actionLabel = "Show the tree",
+		}
+	end
+	local addNodes, removeNodes, notables = { }, { }, { }
+	local added, removed = 0, 0
+	for id in pairs(guideSpec.allocNodes) do
+		local node = mySpec.nodes[id]
+		if node and not mySpec.allocNodes[id] then
+			addNodes[node] = true
+			added = added + 1
+			if node.type == "Notable" or node.type == "Keystone" then
+				table.insert(notables, node)
+			end
+		end
+	end
+	for id, node in pairs(mySpec.allocNodes) do
+		if not guideSpec.allocNodes[id] then
+			removeNodes[node] = true
+			removed = removed + 1
+		end
+	end
+	if added == 0 and removed == 0 then
+		return nil
+	end
+	local ok, output = pcall(calcFunc, { addNodes = addNodes, removeNodes = removeNodes })
+	if not ok or not output then
+		return nil
+	end
+	-- Rank the missing notables by what each one adds on its own.
+	local ranked = { }
+	for index = 1, math.min(MAX_NOTABLES_MEASURED, #notables) do
+		local node = notables[index]
+		local single, nodeOutput = pcall(calcFunc, { addNodes = { [node] = true } })
+		if single and nodeOutput then
+			local gain = gainOver(base, nodeOutput)
+			table.insert(ranked, { name = node.dn or node.name or "?", score = math.max(gain.damage, gain.defense) })
+		end
+	end
+	table.sort(ranked, function(a, b) return a.score > b.score end)
+	local names = { }
+	for index = 1, math.min(3, #ranked) do
+		table.insert(names, ranked[index].name)
+	end
+	local detail = added .. " points the guide has that you don't, " .. removed .. " you have that it doesn't."
+	if #names > 0 then
+		detail = detail .. " Biggest missing: " .. table.concat(names, ", ") .. "."
+	end
+	return {
+		category = "Passive tree",
+		title = #notables .. " notables and keystones you don't have",
+		detail = detail,
+		gain = gainOver(base, output),
+		action = "TREE",
+		actionLabel = "Show the tree",
+	}
+end
+
+local function mainSkillInfo(env)
+	local skill = env and env.player and env.player.mainSkill
+	local effect = skill and skill.activeEffect
+	if not effect or not effect.grantedEffect then
+		return nil
+	end
+	return { name = effect.grantedEffect.name, level = effect.level or 0, quality = effect.quality or 0 }
+end
+
+local function gemRow(build, entry)
+	local mine, theirs = mainSkillInfo(build.calcsTab.mainEnv), mainSkillInfo(entry.calcsTab.mainEnv)
+	if not (mine and theirs) then
+		return nil
+	end
+	if mine.name ~= theirs.name then
+		-- If one of your socket groups already has the guide's skill, offer to make it the main one.
+		for index, group in ipairs(build.skillsTab.socketGroupList or { }) do
+			for _, gem in ipairs(group.gemList or { }) do
+				local gemName = gem.grantedEffect and gem.grantedEffect.name or gem.nameSpec
+				if gemName == theirs.name and group.enabled ~= false then
+					return {
+						category = "Skills",
+						title = "Your main skill is " .. mine.name .. ", the guide's is " .. theirs.name,
+						detail = "You already have " .. theirs.name .. " in your skills. Make it your main skill to compare like for like.",
+						action = "useMainSkill",
+						socketGroup = index,
+						actionLabel = "Use it as main skill",
+					}
+				end
+			end
+		end
+		return {
+			category = "Skills",
+			title = "Your main skill is " .. mine.name .. ", the guide's is " .. theirs.name,
+			detail = "Add " .. theirs.name .. " to your skills to compare like for like.",
+			action = "SKILLS",
+			actionLabel = "Open skills",
+		}
+	end
+	if mine.level ~= theirs.level or mine.quality ~= theirs.quality then
+		return {
+			category = "Skills",
+			title = string.format("%s is level %d, the guide's is %d", mine.name, mine.level, theirs.level),
+			detail = string.format("Quality %d%% vs %d%%. Gem levels from items count here too.", mine.quality, theirs.quality),
+			action = "SKILLS",
+			actionLabel = "Open skills",
+		}
+	end
+end
+
+-- Everything the screen shows; recomputed when a guide is loaded or the build changes.
+function guide.analyze(build, entry)
+	local mineOutput, guideOutput = build.calcsTab.mainOutput, entry:GetOutput()
+	local base = metrics(mineOutput)
+	guideBase = metrics(guideOutput)
+	local rows = { }
+	local assumptionRow = measureAssumptions(build, entry, base)
+	if assumptionRow then
+		table.insert(rows, assumptionRow)
+	end
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	for _, row in ipairs(measureItems(build, entry, calcFunc, base)) do
+		table.insert(rows, row)
+	end
+	local treeRow = measureTree(build, entry, calcFunc, base)
+	if treeRow then
+		table.insert(rows, treeRow)
+	end
+	local gems = gemRow(build, entry)
+	return {
+		mine = base,
+		theirs = metrics(guideOutput),
+		resists = {
+			mine = (mineOutput.FireResist or 0) >= 75 and (mineOutput.ColdResist or 0) >= 75 and (mineOutput.LightningResist or 0) >= 75,
+			theirs = (guideOutput.FireResist or 0) >= 75 and (guideOutput.ColdResist or 0) >= 75 and (guideOutput.LightningResist or 0) >= 75,
+		},
+		rows = rows,
+		gems = gems,
+		myLevel = build.characterLevel,
+		guideLevel = entry.characterLevel,
+	}
+end
+
+-- Applies the guide's assumption options to the build for good.
+function guide.copyAssumptions(build, row)
+	for _, change in ipairs(row.changes or { }) do
+		build.configTab.input[change.var] = change.value
+	end
+	build.configTab:UpdateControls()
+	build.configTab:BuildModList()
+	build.configTab.modFlag = true
+	build.buildFlag = true
+end
+
+-- Rows ordered by the gain in the chosen focus ("damage" or "defense"), biggest first.
+-- Unmeasured rows (no gain) come last, in their original order.
+function guide.sortedRows(analysis, focus)
+	local measured, unmeasured = { }, { }
+	for _, row in ipairs(analysis.rows) do
+		table.insert(row.gain and measured or unmeasured, row)
+	end
+	table.sort(measured, function(a, b) return a.gain[focus] > b.gain[focus] end)
+	for _, row in ipairs(unmeasured) do
+		table.insert(measured, row)
+	end
+	if analysis.gems then
+		table.insert(measured, analysis.gems)
+	end
+	return measured
+end
+
+-- Drawing -----------------------------------------------------------------------------------
+
+local CATEGORY_STYLE = {
+	Assumptions = { fill = "3A2C0E", text = "FFD066" },
+	Items = { fill = "2E1A3C", text = "E3A0FF" },
+	["Passive tree"] = { fill = "123326", text = "5EE6B0" },
+	Skills = { fill = "16304A", text = "7CC8FF" },
+}
+
+local function button(buttons, x, y, label, primary, onClick)
+	local w = theme.width(14, "UI", label) + 28
+	if primary then
+		theme.rect(x, y, w, 36, colors.accent, 8)
+		theme.text(x + 14, y + 10, 14, "UI BOLD", "231700", label)
+	else
+		theme.box(x, y, w, 36, colors.panel, "3D4B7A", 8)
+		theme.text(x + 14, y + 10, 14, "UI", colors.text, label)
+	end
+	table.insert(buttons, { x = x, y = y, w = w, h = 36, onClick = onClick })
+	return w
+end
+
+local function percentText(fraction)
+	if fraction >= 10 then
+		return string.format("x%.0f", fraction + 1)
+	elseif fraction >= 1 then
+		return string.format("x%.1f", fraction + 1)
+	end
+	return string.format("+%d%%", math.floor(fraction * 100 + 0.5))
+end
+
+local function summaryCard(x, y, w, label, mine, theirs, formatter)
+	theme.box(x, y, w, 128, colors.panel, colors.line, 12)
+	theme.text(x + 20, y + 18, 14, "UI", colors.muted, label)
+	theme.text(x + 20, y + 42, 34, "UI BOLD", colors.text, formatter(mine))
+	local mineW = theme.width(34, "UI BOLD", formatter(mine))
+	theme.text(x + 32 + mineW, y + 56, 15, "UI", colors.muted, "vs " .. formatter(theirs))
+	local fraction = theirs > 0 and math.min(1, mine / theirs) or 1
+	local barColor = fraction >= 0.9 and colors.goodBar or fraction >= 0.5 and colors.warn or colors.badBar
+	theme.rect(x + 20, y + 90, w - 40, 8, colors.track, 4)
+	theme.rect(x + 20, y + 90, math.max(8, (w - 40) * fraction), 8, barColor, 4)
+	local noteColor = fraction >= 0.9 and colors.good or fraction >= 0.5 and colors.warn or colors.bad
+	theme.text(x + 20, y + 104, 13, "UI BOLD", noteColor, theirs > 0 and string.format("%d%% of the guide", math.floor(mine / theirs * 100 + 0.5)) or "")
+end
+
+-- The viewport being drawn into, for hover checks in viewport coordinates.
+local currentViewport = { x = 0, y = 0 }
+
+local function drawRecent(state, x, y, w, buttons)
+	local recent = state.recent or { }
+	if #recent == 0 then
+		return y
+	end
+	theme.text(x, y, 16, "UI BOLD", colors.text, "Or compare with one of your saved builds")
+	y = y + 30
+	for _, build in ipairs(recent) do
+		local cursorX, cursorY = GetCursorPos()
+		cursorX, cursorY = cursorX - currentViewport.x, cursorY - currentViewport.y
+		local row = { x = x, y = y, w = w, h = 36 }
+		local hover = cursorX >= row.x and cursorX < row.x + row.w and cursorY >= row.y and cursorY < row.y + row.h
+		theme.box(x, y, w, 36, hover and "2B3760" or colors.panel, hover and "7C8CFF" or colors.line, 8)
+		theme.text(x + 16, y + 10, 15, "UI", colors.text, build.name)
+		theme.text(x + w - 16, y + 11, 13, "UI", colors.muted, "Use as guide", "RIGHT_X")
+		row.onClick = function() state.onPickRecent(build) end
+		table.insert(buttons, row)
+		y = y + 42
+	end
+	return y
+end
+
+local function drawEmpty(state, width, buttons)
+	local x, y, w = PAD, PAD, math.min(760, width - PAD * 2)
+	SetDrawLayer(nil, 1)
+	theme.box(x, y, w, 250, colors.panel, colors.line, 14)
+	SetDrawLayer(nil, 2)
+	theme.text(x + 28, y + 26, 24, "UI BOLD", colors.text, "Compare with a guide")
+	local lines = theme.wrap(15, "UI", "Copy a guide's build code or its pobb.in / poe.ninja link, then paste it here. You will see where the guide's damage and defense come from and what your build is missing, measured on your own build.", w - 56)
+	local cy = y + 68
+	for _, line in ipairs(lines) do
+		theme.text(x + 28, cy, 15, "UI", colors.muted, line)
+		cy = cy + 22
+	end
+	cy = cy + 18
+	local bx = x + 28
+	bx = bx + button(buttons, bx, cy, "Paste guide build", true, state.onPaste) + 10
+	if state.onUseCompareTab then
+		button(buttons, bx, cy, "Use the build from the Compare tab", false, state.onUseCompareTab)
+	end
+	if state.message then
+		theme.text(x + 28, cy + 52, 14, "UI", state.messageIsError and colors.bad or colors.muted, state.message)
+	end
+	return drawRecent(state, x, y + 280, w, buttons)
+end
+
+-- Draws the guide screen; returns buttons and content height.
+function guide.draw(state, viewport, scroll)
+	local buttons = { }
+	currentViewport = viewport
+	SetViewport(viewport.x, viewport.y, viewport.width, viewport.height)
+	SetDrawLayer(1, 0)
+	theme.rect(0, 0, viewport.width, viewport.height, colors.ground)
+	local width = viewport.width
+	local bottom
+	if not state.analysis then
+		bottom = drawEmpty(state, width, buttons)
+	else
+		local analysis = state.analysis
+		local top = PAD - (scroll or 0)
+		local inner = width - PAD * 2
+		SetDrawLayer(nil, 2)
+		theme.text(PAD, top, 24, "UI BOLD", colors.text, "You compared with the guide")
+		theme.text(PAD, top + 34, 14, "UI", colors.muted, (state.label or "Guide build") .. string.format(", level %d (you: %d)", analysis.guideLevel or 0, analysis.myLevel or 0))
+		local bw = theme.width(14, "UI", "Paste another guide") + 28
+		button(buttons, PAD + inner - bw, top + 4, "Paste another guide", false, state.onPaste)
+		if state.message then
+			theme.text(PAD + inner - bw - 16, top + 14, 14, "UI", state.messageIsError and colors.bad or colors.muted, state.message, "RIGHT_X")
+		end
+		local cy = top + 74
+		local cardW = (inner - 32) / 3
+		SetDrawLayer(nil, 1)
+		summaryCard(PAD, cy, cardW, "Damage per second", analysis.mine.damage, analysis.theirs.damage, theme.number)
+		summaryCard(PAD + cardW + 16, cy, cardW, "Damage you can absorb", analysis.mine.defense, analysis.theirs.defense, theme.number)
+		theme.box(PAD + (cardW + 16) * 2, cy, cardW, 128, colors.panel, colors.line, 12)
+		SetDrawLayer(nil, 2)
+		local rx = PAD + (cardW + 16) * 2
+		theme.text(rx + 20, cy + 18, 14, "UI", colors.muted, "Resistances")
+		theme.text(rx + 20, cy + 42, 34, "UI BOLD", colors.text, analysis.resists.mine and "Capped" or "Not capped")
+		local same = analysis.resists.mine == analysis.resists.theirs
+		theme.text(rx + 20, cy + 104, 13, "UI BOLD", analysis.resists.mine and colors.good or colors.bad, analysis.resists.mine and (same and "same as the guide" or "better than the guide") or "fix these first")
+		cy = cy + 152
+
+		local focus = state.focus or "damage"
+		theme.text(PAD, cy + 8, 18, "UI BOLD", colors.text, focus == "damage" and "Where the damage gap comes from" or "Where the defense gap comes from")
+		local tx = PAD + inner - 200
+		theme.box(tx, cy, 200, 38, colors.panel, colors.line, 10)
+		for index, option in ipairs({ { "damage", "Damage" }, { "defense", "Defense" } }) do
+			local ox = tx + 4 + (index - 1) * 96
+			if focus == option[1] then
+				theme.rect(ox, cy + 4, 96, 30, "33406A", 7)
+			end
+			theme.text(ox + 48, cy + 11, 14, focus == option[1] and "UI BOLD" or "UI", focus == option[1] and colors.text or colors.muted, option[2], "CENTER_X")
+			table.insert(buttons, { x = ox, y = cy + 4, w = 96, h = 30, onClick = function() state.focus = option[1] end })
+		end
+		cy = cy + 48
+		theme.text(PAD, cy, 14, "UI", colors.muted, "Each line was measured by changing only that one thing on your build. Biggest first.")
+		cy = cy + 30
+
+		local rows = guide.sortedRows(analysis, focus)
+		if #rows == 0 then
+			theme.text(PAD, cy, 15, "UI", colors.muted, "No measurable differences: your build matches the guide.")
+			cy = cy + 30
+		end
+		local tagW, impactW, actionW = 120, 190, 180
+		local textW = inner - tagW - impactW - actionW - 80
+		local largest = 0.0001
+		for _, row in ipairs(rows) do
+			if row.gain then
+				largest = math.max(largest, row.gain[focus])
+			end
+		end
+		for _, row in ipairs(rows) do
+			local detail = theme.wrap(14, "UI", row.detail or "", textW)
+			local rowH = math.max(70, 40 + #detail * 20)
+			SetDrawLayer(nil, 1)
+			theme.box(PAD, cy, inner, rowH, colors.panel, colors.line, 10)
+			SetDrawLayer(nil, 2)
+			local style = CATEGORY_STYLE[row.category] or CATEGORY_STYLE.Skills
+			local tagLabelW = theme.width(13, "UI BOLD", row.category) + 20
+			theme.rect(PAD + 18, cy + 18, tagLabelW, 26, style.fill, 6)
+			theme.text(PAD + 28, cy + 23, 13, "UI BOLD", style.text, row.category)
+			local textX = PAD + 18 + tagW + 16
+			theme.text(textX, cy + 14, 15, "UI BOLD", colors.text, row.title)
+			local dy = cy + 38
+			for _, line in ipairs(detail) do
+				theme.text(textX, dy, 14, "UI", colors.muted, line)
+				dy = dy + 20
+			end
+			local impactX = textX + textW + 20
+			if row.gain then
+				local value = row.gain[focus]
+				local label
+				if value < 0.005 then
+					label = "no " .. focus .. " change"
+				elseif row.gain.ofGuide and row.gain.ofGuide[focus] then
+					label = string.format("adds %d%% of the guide's %s", math.floor(value * 100 + 0.5), focus)
+				else
+					label = percentText(value) .. " " .. focus
+				end
+				theme.text(impactX, cy + 16, 15, "UI BOLD", value >= 0.005 and colors.text or colors.faint, label)
+				theme.rect(impactX, cy + 42, impactW, 6, colors.track, 3)
+				if value > 0 then
+					theme.rect(impactX, cy + 42, math.max(6, impactW * math.min(1, value / largest)), 6, colors.accent, 3)
+				end
+			else
+				theme.text(impactX, cy + 16, 14, "UI", colors.faint, "not measured")
+			end
+			if row.actionLabel then
+				local aw = theme.width(14, "UI", row.actionLabel) + 28
+				local ax = PAD + inner - aw - 18
+				local primary = row.action == "copyAssumptions"
+				theme.box(ax, cy + (rowH - 36) / 2, aw, 36, colors.panel, primary and "7A5A1A" or "3D4B7A", 8)
+				theme.text(ax + 14, cy + (rowH - 36) / 2 + 10, 14, "UI", primary and colors.accentText or colors.text, row.actionLabel)
+				table.insert(buttons, { x = ax, y = cy + (rowH - 36) / 2, w = aw, h = 36, onClick = function() state.onAction(row) end })
+			end
+			if row.item then
+				-- Hover only: shows PoB's tooltip of the guide's item, compared with yours.
+				table.insert(buttons, { x = PAD, y = cy, w = inner, h = rowH, tooltipItem = row.item, slotName = row.slotName })
+			end
+			cy = cy + rowH + 10
+		end
+		bottom = cy + (scroll or 0)
+	end
+	SetDrawLayer(nil, 0)
+	SetViewport()
+	for _, b in ipairs(buttons) do
+		b.x, b.y = b.x + viewport.x, b.y + viewport.y
+	end
+	return buttons, bottom + PAD
+end
+
+return guide

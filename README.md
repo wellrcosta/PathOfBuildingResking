@@ -1,0 +1,172 @@
+# Path of Building Reskin
+
+Cross-platform host for [Path of Building](https://github.com/PathOfBuildingCommunity/PathOfBuilding)
+(PoE1) and [Path of Building PoE2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2).
+
+PoB is written in Lua and talks to its native runtime (SimpleGraphic, C++/Windows) through ~80
+functions (`DrawImage`, `DrawString`, `IsKeyDown`, ...). This project reimplements that runtime in
+Rust (macroquad + LuaJIT via mlua), so the **unmodified** upstream Lua code runs on Windows and
+Linux. Two apps are built from this repo:
+
+| App | Game | Upstream |
+|---|---|---|
+| `PathOfBuildingResking` | Path of Exile 1 | `upstream/poe1` |
+| `PathOfBuildingResking2` | Path of Exile 2 | `upstream/poe2` |
+
+`upstream/*` track PoB's `master` branch (its releases), never `dev`, and are never edited.
+They are not part of this repository: `scripts/fetch-upstream.sh <poe1|poe2>` clones (or updates) them.
+
+## Layout
+
+```
+src/bin/*.rs     the two app entry points
+src/lib.rs       window, Lua boot, frame loop, restart/exit
+src/install.rs   where PoB's files run from (repo, in place, or copied to the user data dir)
+src/api.rs       SimpleGraphic API exposed to Lua
+src/prelude.lua  Lua side of the API (callbacks, PCall, module loading)
+src/shared.lua   stand-ins for native modules (lcurl, luasocket, lua-utf8), main + sub-scripts
+src/subscript.rs LaunchSubScript: background Lua threads
+src/http.rs      blocking HTTP behind the lcurl stand-in
+src/socket.rs    luasocket subset for the OAuth callback server
+src/host.rs      draw command buffer (layers, viewports), images, HiDPI scale
+src/dds.rs       PoE2 .dds.zst texture arrays (BC1/BC7 uploaded compressed, CPU fallback)
+src/font.rs      port of SimpleGraphic's bitmap font renderer (exact metrics)
+src/ttf.rs       TrueType fonts ("UI", "UI BOLD", "UI DISPLAY") for the reskin
+reskin/*.lua     the reskin layer, same code for both games:
+                   init.lua        hooks PoB's build screen (tabs, input, saving)
+                   style.lua       app-wide palette and UI font for PoB's own screens
+                   controls.lua    restyled buttons
+                   sidebar.lua     section titles in the sidebar stat list
+                   overview.lua    Overview tab (damage, defense, what to know, gear)
+                   guide.lua       Guide tab: where a guide build's damage/defense comes from
+                   trade.lua       "find a similar item" trade search
+                   assumptions.lua buffs/conditions a build's numbers depend on
+assets/fonts     Atkinson Hyperlegible and Alegreya SC (SIL Open Font License, see *-OFL.txt)
+src/input.rs     miniquad events -> SimpleGraphic key names
+upstream/poe1    PathOfBuilding checkout (never edited, not versioned)
+upstream/poe2    PathOfBuilding-PoE2 checkout (never edited, not versioned)
+scripts/fetch-upstream.sh  clones PoB's latest release into upstream/<game>
+scripts/bundle.sh  builds the PoB bundle shipped next to an app executable
+scripts/package.sh both release executables and their bundles in one folder
+```
+
+## Run
+
+```sh
+scripts/fetch-upstream.sh poe1 && scripts/fetch-upstream.sh poe2
+cargo run --bin PathOfBuildingResking    # PoE1
+cargo run --bin PathOfBuildingResking2   # PoE2
+```
+
+Dev aids:
+
+- `POB_SCREENSHOT=out.png` saves frame 120 (override with `POB_SCREENSHOT_FRAME`) and exits.
+- `POB_DEV_SCRIPT=file.lua` runs a Lua file after startup (e.g. to call `launch:DownloadPage`).
+- `POB_RESKIN=0` runs plain PoB, without the reskin layer.
+- `POB_CURSOR=x,y` pins the mouse cursor, to check hover states in screenshots.
+- `scripts/try-update.sh <poe1|poe2> [--read-only]` builds a packaged app in `target/try-update`
+  with two files altered, to try PoB's updater ("Update Ready" button) end to end.
+
+## Updates
+
+There are two independent update streams:
+
+1. **PoB itself (Lua code and game data)**: PoB's own updater downloads from upstream's GitHub,
+   as in the official app. `scripts/bundle.sh` marks the bundled `manifest.xml` with
+   `branch="master" platform="win32"` so the updater is on and finds its download sources.
+   Runtime-file updates, which PoB applies by launching `runtime/Update.exe`, are applied
+   in-process by the host (`SpawnProcess` in `src/api.rs`), followed by a restart.
+   Read-only installs and `cargo run` (from `upstream/<game>`) are installed into the user
+   data dir first, with a progress screen (`src/install.rs`), e.g.
+   `~/.local/share/PathOfBuildingResking`; they are re-installed only when the source is newer
+   than what PoB already updated itself to. PoB never runs in its dev mode.
+2. **This host (the Rust apps)**: through this repo's releases. CI (`.github/workflows/build.yml`)
+   builds Linux and Windows packages on every push; pushing a `v*` tag matching the
+   `Cargo.toml` version publishes them as a GitHub release, bundled with PoB's latest release.
+   The host shows a notice when a newer release exists; it does not install it by itself.
+
+## Packaging
+
+```sh
+cargo build --release
+scripts/package.sh dist   # executables + poe1/ and poe2/ bundles
+```
+
+Extract the archive into a writable folder (e.g. `%LOCALAPPDATA%\PathOfBuildingResking` or
+`~/.local/opt/PathOfBuildingResking`) and PoB runs and updates itself in place; from a
+read-only folder it is copied to the user data dir first.
+
+Builds and settings live in `Documents/Path of Building/` (PoE2: `Path of Building (PoE2)/`),
+shared with the official app.
+
+## Reskin features
+
+Same code for PoE1 and PoE2, on top of unmodified PoB:
+
+- New look everywhere: palette, Atkinson Hyperlegible UI font, rounded buttons.
+- New frame around every build tab (`reskin/shell.lua`): a taller top bar with PoB's own
+  controls rearranged (build name, point counters, class, level), a row of tabs, and the
+  "Your build" panel on the right (main skill and key stats), which can be hidden. PoB's tabs
+  are drawn into the space left over. Builds open on the Overview.
+- Where numbers come from (`reskin/sources.lua`, `reskin/popover.lua`): hover a number in the
+  panel or on the Overview to see the items, passives and gems behind it, read from PoB's own
+  calculation. Click a line to go there (passives are centred on the tree).
+- **Stats** tab (`reskin/stats.lua`, replaces PoB's Calcs layout): every section and row PoB
+  calculates, one section at a time, with search across all of them. Click a number for PoB's
+  full breakdown (formula and every table of modifiers, slots and damage types); click a
+  modifier to go to its item, passive or gem. The panel on the right starts collapsed here.
+- **Items** tab (`reskin/items.lua`): equipped gear as cards with what each item is worth,
+  the selected item's mods and what you lose without it, swaps with your other items, trade
+  search. Paste, craft, unique and rare lists and the item editor open PoB's own Items screen
+  ("Back to equipped items" returns).
+- **Skills** tab (`reskin/skills.lua`): skill groups by what they do (damage, buffs and auras,
+  curses, minions, movement), and for the selected group gem level and quality steppers, on/off,
+  and what each gem is worth (measured by switching it off, one gem per frame). Adding, removing
+  or changing gems opens PoB's own skill editor.
+- **Assumptions** tab (`reskin/assumptions_tab.lua`, PoB's Configuration): the buffs, charges
+  and enemy conditions the numbers assume, grouped, each with how much it changes damage or
+  defense and quick on/off; other changed settings below. "All settings" (and "Change" on an
+  option) opens PoB's own screen, filtered to that option.
+- **Jewel search** (Items > "Find jewels on trade"; `reskin/jewels.lua`, `reskin/timeless.lua`):
+  - Cluster jewels: the enchant, the notables you allocated (often 2 of 3, so the third can be
+    anything), the sockets you fill and the passive count, each notable with what it is worth.
+  - Timeless jewels (PoE1): what your seed turns each allocated passive in radius into and
+    what it is worth; mark each Must, Nice or Any. Every seed is checked with PoB's timeless
+    data and the best ones are searched, with your conqueror (or any).
+  - Both check prices in the app, open the trade site or copy the link.
+- **Import / Export** tab (`reskin/sharing.lua`): copy the build code or share a link (every
+  site PoB can upload to), paste a code or link and open it as a new build, over this one or as
+  a comparison (through PoB's own import), and PoB's character import one click away.
+- **Notes** and **Party** keep PoB's screen inside the new frame, with a header saying what
+  they are for (`reskin/framed.lua`).
+- **PoE2 layer** (`reskin/poe2.lua`): PoE2 skills aren't socketed in items, so a skill group
+  is shown and edited by weapon set (both, I or II) instead of an item slot, in the Skills tab
+  and in PoB's own skill editor. PoB's warnings are explained in plain words on the Overview,
+  with how serious they are (the weapon set passives difference is information, not a problem).
+  Supports added in the game to a skill granted by an item or passive (Svalinn's Cast on Block,
+  a passive's Virtuous Barrier) no longer count against the skill gem limit, as in the game;
+  the Skills tab labels those groups "Supports for a skill from ...".
+- Damage that PoB's calculation returns as infinite (some trigger setups) is shown as such,
+  with a hint, instead of breaking percentages and comparisons; the Overview then lists the
+  skill groups PoB can calculate (`reskin/mainskill.lua`) with "Use as main skill".
+- The host tells Lua which game it runs: `GetGame()` returns "poe1" or "poe2".
+- **Overview** tab: damage (with what it assumes and the damage without those buffs), defense
+  (biggest hit per type), plain-language warnings, resources, gear with what each item is worth
+  (hover a row for PoB's item tooltip). "Copy summary" puts a text summary on the clipboard.
+- **Guide** tab: compare with a guide build (code, pobb.in / poe.ninja link, a saved build or
+  the Compare tab's build); each difference (assumptions, item slots, passive tree, main skill)
+  is measured on your build, ranked by damage or defense. Hover an item row for the guide's
+  item, compared with yours.
+- **Trade search** (Overview gear card, or the search button next to each slot on the Items
+  tab): mods ranked by what your build loses without them, per-mod minimums, prices checked
+  in the app, or open the search on pathofexile.com.
+
+## Status
+
+Works for PoE1 and PoE2: drawing, text, input, HiDPI (including PoB's UI scale option),
+PoE2 texture arrays. Not implemented yet:
+
+- `lua-utf8` pattern functions are byte-based (exact for PoB's ASCII patterns)
+- Runtime window title, async image decoding
+- HTTP ignores PoB's "IP version" and "disable SSL verification" options
+- Installers: releases are plain archives.

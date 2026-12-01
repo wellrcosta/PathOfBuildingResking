@@ -1,0 +1,631 @@
+-- Entry point of the reskin layer: runs after PoB's Main has initialised, and extends PoB's
+-- build screen without editing upstream files. Everything here hooks the shared structure of
+-- PoE1's and PoE2's Modules/Build.lua; when upstream renames something, fix it here.
+
+local theme = require("reskin.theme")
+require("reskin.style").apply({ 0x0D / 255, 0x12 / 255, 0x26 / 255 })
+require("reskin.controls").apply()
+
+-- The build list and other full screens paint a dimmed passive tree texture as background;
+-- use the reskin's flat ground color instead, like the rest of the app.
+function main:DrawBackground(viewPort)
+	SetDrawLayer(nil, -100)
+	theme.rect(viewPort.x, viewPort.y, viewPort.width, viewPort.height, theme.colors.ground)
+	SetDrawLayer(nil, 0)
+end
+local release = require("reskin.release")
+release.check(GetHostVersion and GetHostVersion())
+local originalMainFrame = main.OnFrame
+function main:OnFrame(...)
+	require("reskin.shell").beginFrame()
+	local _, screenHeight = GetVirtualScreenSize()
+	release.input(self.inputEvents, screenHeight)
+	originalMainFrame(self, ...)
+	release.draw(screenHeight)
+end
+
+local overview = require("reskin.overview")
+local trade = require("reskin.trade")
+local guide = require("reskin.guide")
+local tradeHelpers = require("Classes.TradeHelpers")
+
+local buildMode = main.modes.BUILD
+local assumptions = require("reskin.assumptions")
+require("reskin.sidebar").apply(buildMode)
+require("reskin.poe2").patchWarnings(buildMode)
+
+local shell = require("reskin.shell")
+local popover = require("reskin.popover")
+local stats = require("reskin.stats")
+local itemsView = require("reskin.items")
+local skillsView = require("reskin.skills")
+local assumptionsView = require("reskin.assumptions_tab")
+local framed = require("reskin.framed")
+local mainskill = require("reskin.mainskill")
+local sharing = require("reskin.sharing")
+shell.installChromeFilter()
+shell.attachAppControls()
+local SCROLL_STEP = 60
+
+-- What the build loses without each equipped item. Recalculated after each build change, a
+-- few slots per frame so the first look at the overview doesn't stall on one long frame.
+local GEAR_SLOTS_PER_FRAME = 3
+local gearImpactCache = { }
+local function gearImpact(build, slotNames)
+	local cache = gearImpactCache
+	-- The calculator is fetched every frame: any CalcsTab:BuildOutput (the overview's own
+	-- "without buffs" measure included) replaces it and invalidates the previous one.
+	local calcFunc, baseOutput = build.calcsTab:GetMiscCalculator()
+	if cache.build ~= build or cache.revision ~= build.outputRevision then
+		cache = {
+			build = build,
+			revision = build.outputRevision,
+			value = { },
+			tried = { },
+			baseDamage = theme.finite(baseOutput.CombinedDPS or baseOutput.TotalDPS),
+			baseDefense = theme.finite(baseOutput.TotalEHP),
+		}
+		gearImpactCache = cache
+	end
+	-- Slots are measured on demand (the overview and the items tab ask for different lists).
+	local measured = 0
+	for _, slotName in ipairs(slotNames) do
+		if measured >= GEAR_SLOTS_PER_FRAME then
+			break
+		end
+		if not cache.tried[slotName] then
+			cache.tried[slotName] = true
+			measured = measured + 1
+			local ok, output = pcall(calcFunc, { repSlotName = slotName })
+			if ok and output then
+				cache.value[slotName] = {
+					damage = cache.baseDamage > 0 and 1 - theme.finite(output.CombinedDPS or output.TotalDPS) / cache.baseDamage or 0,
+					defense = cache.baseDefense > 0 and 1 - theme.finite(output.TotalEHP) / cache.baseDefense or 0,
+				}
+			end
+		end
+	end
+	return cache.value
+end
+
+local function gear(build)
+	local list = { }
+	local itemsTab = build.itemsTab
+	for _, slot in ipairs(itemsTab and itemsTab.orderedSlots or { }) do
+		local item = slot.selItemId and itemsTab.items[slot.selItemId]
+		-- Tree jewel sockets and weapon swap are left out: this is what the character wears.
+		if item and not slot.nodeId and not slot.slotName:find("Swap") then
+			table.insert(list, {
+				slotName = slot.slotName,
+				label = slot.label or slot.slotName,
+				name = item.title or item.name or "",
+				color = tradeHelpers.getRarityColor(item),
+			})
+		end
+	end
+	local slotNames = { }
+	for _, piece in ipairs(list) do
+		table.insert(slotNames, piece.slotName)
+	end
+	local impact = gearImpact(build, slotNames)
+	for _, piece in ipairs(list) do
+		piece.impact = impact[piece.slotName]
+	end
+	return list
+end
+
+-- Damage with every buff and condition checkbox unticked, recalculated once per build change.
+local withoutBuffsCache = { }
+local function damageWithoutBuffs(build)
+	if withoutBuffsCache.build == build and withoutBuffsCache.revision == build.outputRevision then
+		return withoutBuffsCache.value
+	end
+	local changes = assumptions.allOff(build)
+	local value
+	if next(changes) then
+		value = assumptions.withInputs(build, changes, function(output)
+			return output.CombinedDPS or output.TotalDPS
+		end)
+	end
+	withoutBuffsCache = { build = build, revision = build.outputRevision, value = value }
+	return value
+end
+
+-- Armour and jewellery slots with nothing equipped (weapons and flasks are often empty on purpose).
+local GEAR_SLOTS = { "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring 1", "Ring 2", "Belt" }
+local function emptySlots(build)
+	local empty = { }
+	for _, slotName in ipairs(GEAR_SLOTS) do
+		local slot = build.itemsTab.slots[slotName]
+		if slot and not (slot.selItemId and build.itemsTab.items[slot.selItemId]) then
+			table.insert(empty, slot.label or slotName)
+		end
+	end
+	return empty
+end
+
+local function buildInfo(build, output)
+	local info = {
+		assumptions = assumptions.labels(build),
+		gear = gear(build),
+		withoutBuffs = damageWithoutBuffs(build),
+		warnings = build.controls.warnings and build.controls.warnings.lines or { },
+		emptySlots = emptySlots(build),
+	}
+	local env = build.calcsTab.mainEnv
+	local skill = env and env.player and env.player.mainSkill
+	if skill then
+		info.skillName = skill.activeEffect and skill.activeEffect.grantedEffect and skill.activeEffect.grantedEffect.name
+		-- PoE2 keeps skill flags per stat set, PoE1 on the skill.
+		local statSet = skill.activeEffect and skill.activeEffect.statSet
+		local flags = statSet and statSet.skillFlags or skill.skillFlags or { }
+		info.isAttack = flags.attack or false
+	end
+	local ok, flag = pcall(function() return env.modDB:Flag(nil, "ChaosInoculation") end)
+	info.chaosInoculation = (ok and flag) or ((output.Life or 0) <= 1 and output.ChaosMaximumHitTaken == math.huge)
+	return info
+end
+
+local function tabViewport()
+	return shell.viewport()
+end
+
+local function hit(button, x, y)
+	return x >= button.x and x < button.x + button.w and y >= button.y and y < button.y + button.h
+end
+
+local buttons = { }
+local dialog, dialogButtons = nil, { }
+local lastError
+local scroll, contentHeight = 0, 0
+
+local function reportError(context, err)
+	if err ~= lastError then
+		ConPrintf("%s failed: %s", context, tostring(err))
+		lastError = err
+	end
+end
+
+local function openTrade(build, slotName)
+	local slot = build.itemsTab.slots[slotName]
+	local item = slot and build.itemsTab.items[slot.selItemId]
+	if not item then
+		return
+	end
+	local ok, state = pcall(trade.open, build, slotName, item)
+	if ok then
+		dialog = state
+	else
+		reportError("Trade search", state)
+	end
+end
+
+-- While the trade dialog is open it takes every input event (it is modal).
+local function handleDialogInput(inputEvents)
+	local cursorX, cursorY = GetCursorPos()
+	for id, event in ipairs(inputEvents) do
+		if event.type == "KeyDown" and event.key == "ESCAPE" then
+			dialog = nil
+		elseif event.type == "KeyDown" and event.key == "LEFTBUTTON" then
+			for _, button in ipairs(dialogButtons) do
+				if hit(button, cursorX, cursorY) then
+					button.onClick()
+					break
+				end
+			end
+		end
+	end
+	for id in pairs(inputEvents) do
+		inputEvents[id] = nil
+	end
+	if dialog and dialog.closed then
+		dialog = nil
+	end
+end
+
+local function handleInput(inputEvents)
+	local cursorX, cursorY = GetCursorPos()
+	local viewport = tabViewport()
+	local overTab = cursorX >= viewport.x and cursorY >= viewport.y
+	for id, event in ipairs(inputEvents) do
+		if overTab and event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
+			local step = event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP
+			scroll = math.max(0, math.min(scroll + step, contentHeight - viewport.height))
+			inputEvents[id] = nil
+		elseif event.type == "KeyDown" and event.key == "LEFTBUTTON" then
+			for _, button in ipairs(buttons) do
+				if button.onClick and hit(button, cursorX, cursorY) then
+					button.onClick()
+					inputEvents[id] = nil
+					break
+				end
+			end
+		end
+	end
+end
+
+-- Guide comparison state for the open build.
+local guideState
+
+local function newGuideState(build)
+	local state = { focus = "damage" }
+	local function setEntry(entry, label)
+		state.entry, state.label, state.analysis = entry, label, nil
+		state.message, state.messageIsError = nil, nil
+	end
+	state.onPaste = function()
+		state.message, state.messageIsError = "Loading the guide...", false
+		guide.fetch(Paste(), function(xmlText, err)
+			if not xmlText then
+				state.message, state.messageIsError = err, true
+				return
+			end
+			local ok, entry = pcall(guide.load, xmlText, "Guide")
+			if ok and entry then
+				setEntry(entry, entry.buildName ~= "" and entry.buildName or nil)
+			else
+				state.message, state.messageIsError = "The guide build could not be loaded.", true
+				reportError("Guide", entry)
+			end
+		end)
+	end
+	local compareTab = build.compareTab
+	if compareTab and compareTab.compareEntries and #compareTab.compareEntries > 0 then
+		state.onUseCompareTab = function()
+			local entry = compareTab.compareEntries[compareTab.activeCompareIndex] or compareTab.compareEntries[1]
+			setEntry(entry, entry.label)
+		end
+	end
+	state.recent = guide.recentBuilds(6, build.dbFileName)
+	state.onPickRecent = function(saved)
+		local xmlText = guide.loadFile(saved.path)
+		local ok, entry = pcall(guide.load, xmlText, saved.name)
+		if xmlText and ok and entry then
+			setEntry(entry, saved.name)
+		else
+			state.message, state.messageIsError = "Could not open " .. saved.name .. ".", true
+			reportError("Guide", entry)
+		end
+	end
+	state.onAction = function(row)
+		if row.action == "copyAssumptions" then
+			guide.copyAssumptions(build, row)
+			state.analysis = nil
+		elseif row.action == "useMainSkill" then
+			build.mainSocketGroup = row.socketGroup
+			build.modFlag = true
+			build.buildFlag = true
+			state.analysis = nil
+		else
+			build.viewMode = row.action
+		end
+	end
+	return state
+end
+
+-- Analysis runs after PoB's frame (fresh output), again whenever the build is recalculated.
+local function refreshGuide(build)
+	if not guideState.entry then
+		return
+	end
+	if guideState.analysis and guideState.revision == build.outputRevision then
+		return
+	end
+	local ok, analysis = pcall(guide.analyze, build, guideState.entry)
+	if ok then
+		guideState.analysis, guideState.revision = analysis, build.outputRevision
+	else
+		guideState.entry = nil
+		guideState.message, guideState.messageIsError = "Could not compare with this guide.", true
+		reportError("Guide", analysis)
+	end
+end
+
+local VIEWS = { OVERVIEW = true, GUIDE = true }
+
+local originalInit = buildMode.Init
+function buildMode:Init(...)
+	originalInit(self, ...)
+	self.viewMode = "OVERVIEW"
+	-- Main switches an imported build to the tree after Init; the first frame undoes that.
+	self.reskinOpenOverview = true
+	dialog = nil
+	scroll = 0
+	shell.setup(self)
+	stats.setup(self)
+	itemsView.setup(self, { findOnTrade = function(slotName) openTrade(self, slotName) end }, shell.viewport)
+	skillsView.setup(self, shell.viewport)
+	assumptionsView.setup(self, shell.viewport, { withoutBuffs = damageWithoutBuffs })
+	framed.setup(self, shell.viewport)
+	sharing.setup(self, shell.viewport)
+	require("reskin.poe2").apply(self)
+	guideState = newGuideState(self)
+end
+
+local summaryCopiedAt
+local SUMMARY_FEEDBACK_MS = 2000
+
+local function drawOverview(build, output)
+	local info = buildInfo(build, output)
+	local spec = build.spec or { }
+	info.className = spec.curAscendClassName ~= "None" and spec.curAscendClassName or spec.curClassName
+	info.level = build.characterLevel
+	local model = overview.model(output, info)
+	if not model.damage.finite then
+		mainskill.measureNext(build)
+		model.damage.alternatives, model.damage.alternativesDone = mainskill.alternatives(build)
+	end
+	local actions = {
+		setMainSkill = function(index)
+			build.mainSocketGroup = index
+			build.buildFlag = true
+		end,
+		openAssumptions = function() build.viewMode = "CONFIG" end,
+		findOnTrade = function(slotName) openTrade(build, slotName) end,
+		copySummary = function()
+			Copy(overview.summaryText(model, info))
+			summaryCopiedAt = GetTime()
+		end,
+		summaryCopied = summaryCopiedAt and GetTime() - summaryCopiedAt < SUMMARY_FEEDBACK_MS,
+	}
+	return overview.draw(model, tabViewport(), scroll, actions)
+end
+
+local function drawGuide(build)
+	refreshGuide(build)
+	if build.compareTab and #(build.compareTab.compareEntries or { }) > 0 and not guideState.onUseCompareTab then
+		guideState = newGuideState(build)
+	end
+	return guide.draw(guideState, tabViewport(), scroll)
+end
+
+-- Items tab: a "find on trade" button right of each equipped slot.
+local itemButtons = { }
+
+local function drawSearchIcon(x, y, size, hover)
+	theme.box(x, y, size, size, hover and "2B3760" or "1E2947", hover and "7C8CFF" or "3D4B7A", 4)
+	local cx, cy, r = x + size * 0.44, y + size * 0.44, size * 0.22
+	theme.fill(hover and "FFFFFF" or theme.colors.muted)
+	for step = 0, 11 do
+		local a1, a2 = step / 12 * math.pi * 2, (step + 1) / 12 * math.pi * 2
+		local ix1, iy1 = cx + math.cos(a1) * (r - 1.2), cy + math.sin(a1) * (r - 1.2)
+		local ox1, oy1 = cx + math.cos(a1) * (r + 0.6), cy + math.sin(a1) * (r + 0.6)
+		local ix2, iy2 = cx + math.cos(a2) * (r - 1.2), cy + math.sin(a2) * (r - 1.2)
+		local ox2, oy2 = cx + math.cos(a2) * (r + 0.6), cy + math.sin(a2) * (r + 0.6)
+		DrawImageQuad(nil, ix1, iy1, ox1, oy1, ox2, oy2, ix2, iy2)
+	end
+	local hx, hy = cx + r * 0.7, cy + r * 0.7
+	DrawImageQuad(nil, hx - 0.9, hy + 0.9, hx + 0.9, hy - 0.9, x + size * 0.8 + 0.9, y + size * 0.8 - 0.9, x + size * 0.8 - 0.9, y + size * 0.8 + 0.9)
+end
+
+local function drawItemsTabButtons(build)
+	itemButtons = { }
+	local cursorX, cursorY = GetCursorPos()
+	SetDrawLayer(1, 0)
+	for _, slot in ipairs(build.itemsTab.orderedSlots or { }) do
+		local item = slot.selItemId and build.itemsTab.items[slot.selItemId]
+		if item and slot:IsShown() then
+			local x, y = slot:GetPos()
+			local w, h = slot:GetSize()
+			-- Fits the gap PoB leaves between the slot column and the item lists.
+			local size = math.min(h, 16)
+			local button = { x = x + w + 2, y = y + (h - size) / 2, w = size, h = size, onClick = function() openTrade(build, slot.slotName) end }
+			local hover = hit(button, cursorX, cursorY)
+			drawSearchIcon(button.x, button.y, size, hover)
+			if hover then
+				SetDrawLayer(1, 5)
+				local tip = "Find a similar item on trade"
+				local tipW = theme.width(14, "UI", tip) + 20
+				theme.box(button.x + size + 6, button.y - 4, tipW, 26, "131A33", "7C8CFF", 6)
+				theme.text(button.x + size + 16, button.y + 1, 14, "UI", theme.colors.text, tip)
+				SetDrawLayer(1, 0)
+			end
+			table.insert(itemButtons, button)
+		end
+	end
+	SetDrawLayer(0, 0)
+end
+
+local function handleItemsInput(inputEvents)
+	local cursorX, cursorY = GetCursorPos()
+	for id, event in ipairs(inputEvents) do
+		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then
+			for _, button in ipairs(itemButtons) do
+				if hit(button, cursorX, cursorY) then
+					button.onClick()
+					inputEvents[id] = nil
+					break
+				end
+			end
+		end
+	end
+end
+
+-- Numbers on the view that explain where they come from on hover (reskin.popover); only the
+-- ones scrolled into sight.
+local function registerSourceAreas(list)
+	local viewport = tabViewport()
+	for _, button in ipairs(list) do
+		if button.sourceKey and button.y >= viewport.y and button.y + button.h <= viewport.y + viewport.height then
+			popover.area(button.sourceKey, button.x, button.y, button.w, button.h)
+		end
+	end
+end
+
+local function drawView(build, view)
+	local output = build.calcsTab.mainOutput
+	if not output then
+		return
+	end
+	local ok, result = pcall(function()
+		if view == "GUIDE" then
+			return { drawGuide(build) }
+		end
+		return { drawOverview(build, output) }
+	end)
+	if ok then
+		buttons, contentHeight = result[1], result[2]
+		lastError = nil
+		registerSourceAreas(buttons)
+	else
+		buttons = { }
+		SetViewport()
+		reportError(view == "GUIDE" and "Guide" or "Overview", result)
+	end
+end
+
+-- PoB's own item tooltip (mods, comparison with what you wear) for the item row under the
+-- cursor: an overview gear row (your item) or a guide item row (the guide's item).
+local gearTooltip
+local function drawGearTooltip(build)
+	local cursorX, cursorY = GetCursorPos()
+	for _, button in ipairs(buttons) do
+		if button.slotName and hit(button, cursorX, cursorY) then
+			local slot = build.itemsTab.slots[button.slotName]
+			local item = button.tooltipItem or (slot and build.itemsTab.items[slot.selItemId])
+			if item then
+				gearTooltip = gearTooltip or theme.newControl("Tooltip")
+				if gearTooltip:CheckForUpdate(item, build.outputRevision, IsKeyDown("SHIFT")) then
+					build.itemsTab:AddItemTooltip(gearTooltip, item, slot)
+				end
+				-- Above PoB's top bar, which a tall tooltip can reach.
+				SetDrawLayer(5, 100)
+				-- Guide rows span the whole tab: anchor at their right edge so PoB opens the
+				-- (often two-column) tooltip to the left, where there is room for it.
+				local anchorX = button.tooltipItem and button.x + button.w - 1 or button.x
+				local anchorW = button.tooltipItem and 1 or button.w
+				gearTooltip:Draw(anchorX, button.y, anchorW, button.h, main.viewPort)
+				SetDrawLayer(0, 0)
+			end
+			return
+		end
+	end
+end
+
+local lastView
+local originalOnFrame = buildMode.OnFrame
+function buildMode:OnFrame(inputEvents)
+	if self.reskinOpenOverview then
+		self.reskinOpenOverview = nil
+		self.viewMode = "OVERVIEW"
+	end
+	popover.beginFrame()
+	if dialog then
+		handleDialogInput(inputEvents)
+	else
+		popover.input(self, inputEvents)
+		shell.input(inputEvents)
+		if VIEWS[self.viewMode] then
+			handleInput(inputEvents)
+		elseif self.viewMode == "CALCS" then
+			stats.input(self, inputEvents, tabViewport())
+		elseif self.viewMode == "SKILLS" then
+			skillsView.input(self, inputEvents)
+		elseif self.viewMode == "CONFIG" then
+			assumptionsView.input(self, inputEvents)
+		elseif self.viewMode == "IMPORT" then
+			sharing.input(self, inputEvents)
+		elseif self.viewMode == "ITEMS" then
+			itemsView.input(self, inputEvents)
+			if itemsView.isClassic() then
+				handleItemsInput(inputEvents)
+			end
+		end
+	end
+	originalOnFrame(self, inputEvents)
+	shell.draw(self)
+	local view = self.viewMode
+	if view ~= lastView then
+		scroll, lastView = 0, view
+	end
+	if framed.handles(view) then
+		framed.draw(view, tabViewport())
+	elseif view == "IMPORT" then
+		local ok, err = pcall(sharing.draw, self, tabViewport())
+		if not ok then
+			SetViewport()
+			reportError("Import / Export", err)
+		end
+	end
+	if view == "CONFIG" then
+		local ok, err = pcall(assumptionsView.draw, self, tabViewport())
+		if not ok then
+			SetViewport()
+			reportError("Assumptions", err)
+		end
+	end
+	if view == "SKILLS" then
+		local ok, err = pcall(skillsView.draw, self, tabViewport())
+		if not ok then
+			SetViewport()
+			reportError("Skills", err)
+		end
+	end
+	if view == "CALCS" then
+		local ok, err = pcall(stats.draw, self, tabViewport())
+		if not ok then
+			SetViewport()
+			reportError("Stats", err)
+		end
+	end
+	if VIEWS[view] then
+		drawView(self, view)
+		if not dialog then
+			local ok, err = pcall(drawGearTooltip, self)
+			if not ok then
+				reportError("Gear tooltip", err)
+			end
+		end
+	elseif view == "ITEMS" then
+		local drawn, drawErr = pcall(itemsView.draw, self, tabViewport(), gearImpact)
+		if not drawn then
+			SetViewport()
+			reportError("Items", drawErr)
+		end
+		if itemsView.isClassic() then
+			local ok, err = pcall(drawItemsTabButtons, self)
+			if not ok then
+				itemButtons = { }
+				reportError("Items tab buttons", err)
+			end
+		else
+			itemButtons = { }
+		end
+	end
+	if not dialog then
+		local ok, err = pcall(popover.frame, self)
+		if not ok then
+			reportError("Sources popover", err)
+		end
+	end
+	if dialog then
+		local drawn, dialogResult = pcall(trade.draw, dialog, main.screenW, main.screenH)
+		if drawn then
+			dialogButtons = dialogResult
+		else
+			dialog = nil
+			SetViewport()
+			reportError("Trade search", dialogResult)
+		end
+	end
+	-- Main draws its app controls and toasts next, on top of the shell's panel.
+	SetDrawLayer(5, 0)
+end
+
+-- Builds are shared with the official app, which has no reskin tabs.
+local originalSave = buildMode.Save
+function buildMode:Save(xml)
+	local mode = self.viewMode
+	if VIEWS[mode] then
+		self.viewMode = "TREE"
+	end
+	originalSave(self, xml)
+	self.viewMode = mode
+end
+
+-- Dev aid for POB_DEV_SCRIPT checks: the same as clicking an item in the Gear card.
+reskin = {
+	openTrade = function(slotName) openTrade(buildMode, slotName) end,
+	tradeState = function() return dialog end,
+	guideState = function() return guideState end,
+}
