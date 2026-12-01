@@ -1,3 +1,5 @@
+// Release builds on Windows open no console window next to the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #![allow(non_snake_case)]
 
 fn window_conf() -> macroquad::window::Conf {

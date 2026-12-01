@@ -33,6 +33,11 @@ jobs:
         # The in-app update notice compares the release tag with CARGO_PKG_VERSION.
         run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml || { echo "tag $GITHUB_REF_NAME does not match Cargo.toml version"; exit 1; }
 
+      - name: Link the MSVC runtime statically
+        if: runner.os == 'Windows'
+        # Not every Windows 10 has the VC++ redistributable (vcruntime140.dll).
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Fetch Path of Building (latest release)
