@@ -29,6 +29,7 @@ Type=Application
 Name=$title
 Comment=Path of Building with a new interface
 Exec="$target/$app"
+Icon=$target/icon.png
 Path=$target
 Terminal=false
 Categories=Game;Utility;

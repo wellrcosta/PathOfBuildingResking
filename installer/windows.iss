@@ -26,6 +26,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
+SetupIconFile=..\assets\icon\{#Game}.ico
 UninstallDisplayIcon={app}\{#AppExe}.exe
 CloseApplications=yes
 Compression=lzma2

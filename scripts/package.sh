@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts one game's release executable and its PoB bundle in <output-dir>, ready to archive.
-# The Linux package also gets install.sh / uninstall.sh (installer/linux).
+# The Linux package also gets install.sh / uninstall.sh (installer/linux) and icon.png.
 # Run after `cargo build --release` and scripts/fetch-upstream.sh.
 #
 #   scripts/package.sh <poe1|poe2> <output-dir>
@@ -23,5 +23,6 @@ for exe in "$root/target/release/$app" "$root/target/release/$app.exe"; do
 done
 if [[ -f "$root/target/release/$app" ]]; then
 	cp "$root/installer/linux/install.sh" "$root/installer/linux/uninstall.sh" "$out/"
+	cp "$root/assets/icon/$game.png" "$out/icon.png"
 fi
 "$root/scripts/bundle.sh" "$game" "$out"

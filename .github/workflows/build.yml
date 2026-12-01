@@ -76,7 +76,7 @@ jobs:
             else
               tar -czf "$name.tar.gz" -C "dist/$game" .
               # Update archive for the in-app updater: no PoB bundle.
-              tar -czf "$name-update.tar.gz" -C "dist/$game" "$app" install.sh uninstall.sh
+              tar -czf "$name-update.tar.gz" -C "dist/$game" "$app" install.sh uninstall.sh icon.png
             fi
           done
 

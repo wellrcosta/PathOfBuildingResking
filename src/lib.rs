@@ -36,8 +36,20 @@ pub fn window_conf(app: &App) -> Conf {
         window_height: 900,
         window_resizable: true,
         high_dpi: true,
+        icon: window_icon(app.icon),
         ..Default::default()
     }
+}
+
+fn window_icon(png: &[u8]) -> Option<macroquad::miniquad::conf::Icon> {
+    use image::imageops::{FilterType, resize};
+    let image = image::load_from_memory(png).ok()?.to_rgba8();
+    let pixels = |size: u32| resize(&image, size, size, FilterType::Lanczos3).into_raw();
+    Some(macroquad::miniquad::conf::Icon {
+        small: pixels(16).try_into().ok()?,
+        medium: pixels(32).try_into().ok()?,
+        big: pixels(64).try_into().ok()?,
+    })
 }
 
 /// Calls a SimpleGraphic callback (OnInit, OnFrame, ...). Errors are reported, not fatal,
@@ -805,6 +817,11 @@ mod tests {
         )
         .exec()
         .unwrap();
+    }
+
+    #[test]
+    fn app_icons_decode() {
+        assert!(window_icon(POE1.icon).is_some() && window_icon(POE2.icon).is_some());
     }
 
     #[test]

@@ -43,6 +43,8 @@ reskin/*.lua     the reskin layer, same code for both games:
                    trade.lua       "find a similar item" trade search
                    assumptions.lua buffs/conditions a build's numbers depend on
 assets/fonts     Atkinson Hyperlegible and Alegreya SC (SIL Open Font License, see *-OFL.txt)
+assets/icon      app icons (PoB's icon on the reskin's palette; "2" badge for PoE2), embedded
+                 in the Windows executables by build.rs
 src/input.rs     miniquad events -> SimpleGraphic key names
 upstream/poe1    PathOfBuilding checkout (never edited, not versioned)
 upstream/poe2    PathOfBuilding-PoE2 checkout (never edited, not versioned)
@@ -198,4 +200,3 @@ PoE2 texture arrays. Not implemented yet:
 - `lua-utf8` pattern functions are byte-based (exact for PoB's ASCII patterns)
 - Runtime window title, async image decoding
 - HTTP ignores PoB's "IP version" and "disable SSL verification" options
-- No app icon yet (window, shortcuts and setup use the default one)

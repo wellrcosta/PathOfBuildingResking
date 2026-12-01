@@ -25,10 +25,22 @@ pub struct App {
     pub title: &'static str,
     /// Folder of the bundle next to the executable, and of `upstream/` in the repository.
     pub game: &'static str,
+    /// Window icon (PNG); the Windows executable icon is embedded by build.rs.
+    pub icon: &'static [u8],
 }
 
-pub const POE1: App = App { name: "PathOfBuildingResking", title: "Path of Building Resking", game: "poe1" };
-pub const POE2: App = App { name: "PathOfBuildingResking2", title: "Path of Building Resking (PoE2)", game: "poe2" };
+pub const POE1: App = App {
+    name: "PathOfBuildingResking",
+    title: "Path of Building Resking",
+    game: "poe1",
+    icon: include_bytes!("../assets/icon/poe1.png"),
+};
+pub const POE2: App = App {
+    name: "PathOfBuildingResking2",
+    title: "Path of Building Resking (PoE2)",
+    game: "poe2",
+    icon: include_bytes!("../assets/icon/poe2.png"),
+};
 
 const ROOT_TEXT_FILES: [&str; 3] = ["changelog.txt", "help.txt", "LICENSE.md"];
 
