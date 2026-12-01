@@ -56,6 +56,8 @@ function style.apply(clearColor)
 
 	-- The color PoB asked for, kept so fills can be remapped at draw time.
 	local current = { 1, 1, 1, 1 }
+	-- Set while a tooltip draws: its fills are drawn opaque.
+	local opaqueFills = false
 
 	function SetDrawColor(r, g, b, a)
 		if type(r) == "number" then
@@ -74,7 +76,7 @@ function style.apply(clearColor)
 		if not mr then
 			return draw(handle, ...)
 		end
-		rawSetDrawColor(mr, mg, mb, current[4])
+		rawSetDrawColor(mr, mg, mb, opaqueFills and 1 or current[4])
 		draw(handle, ...)
 		rawSetDrawColor(current[1], current[2], current[3], current[4])
 	end
@@ -97,6 +99,22 @@ function style.apply(clearColor)
 
 	function DrawStringCursorIndex(height, font, text, x, y)
 		return rawDrawStringCursorIndex(height, FONT_MAP[font] or font, text, x, y)
+	end
+
+	-- PoB shades its tooltips (items, passives, gems...) at 85% opacity, which lets the screen
+	-- behind show through. What appears on hover must read clearly, so it is drawn opaque.
+	local tooltipClass = common.classes.Tooltip
+	local rawTooltipDraw = tooltipClass and tooltipClass.Draw
+	if rawTooltipDraw then
+		tooltipClass.Draw = function(...)
+			opaqueFills = true
+			local results = { pcall(rawTooltipDraw, ...) }
+			opaqueFills = false
+			if not results[1] then
+				error(results[2], 0)
+			end
+			return unpack(results, 2)
+		end
 	end
 
 	if clearColor then
