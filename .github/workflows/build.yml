@@ -49,14 +49,18 @@ jobs:
       - run: cargo build --release
 
       - name: Package
+        # One archive per game: PathOfBuildingResking (PoE1) and PathOfBuildingResking2 (PoE2).
         run: |
-          name="PathOfBuildingResking-${GITHUB_REF_NAME//\//-}-${{ matrix.platform }}"
-          scripts/package.sh dist
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            (cd dist && 7z a -tzip "../$name.zip" .)
-          else
-            tar -czf "$name.tar.gz" -C dist .
-          fi
+          for game in poe1 poe2; do
+            app=PathOfBuildingResking; [[ "$game" == poe2 ]] && app=PathOfBuildingResking2
+            name="$app-${GITHUB_REF_NAME//\//-}-${{ matrix.platform }}"
+            scripts/package.sh "$game" "dist/$game"
+            if [[ "${{ runner.os }}" == "Windows" ]]; then
+              (cd "dist/$game" && 7z a -tzip "../../$name.zip" .)
+            else
+              tar -czf "$name.tar.gz" -C "dist/$game" .
+            fi
+          done
 
       - uses: actions/upload-artifact@v4
         with:

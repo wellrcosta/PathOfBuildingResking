@@ -47,7 +47,7 @@ upstream/poe1    PathOfBuilding checkout (never edited, not versioned)
 upstream/poe2    PathOfBuilding-PoE2 checkout (never edited, not versioned)
 scripts/fetch-upstream.sh  clones PoB's latest release into upstream/<game>
 scripts/bundle.sh  builds the PoB bundle shipped next to an app executable
-scripts/package.sh both release executables and their bundles in one folder
+scripts/package.sh one game's release executable and its bundle in one folder
 ```
 
 ## Run
@@ -89,7 +89,8 @@ There are two independent update streams:
 
 ```sh
 cargo build --release
-scripts/package.sh dist   # executables + poe1/ and poe2/ bundles
+scripts/package.sh poe1 dist/poe1   # PathOfBuildingResking + poe1/ bundle
+scripts/package.sh poe2 dist/poe2   # PathOfBuildingResking2 + poe2/ bundle
 ```
 
 Extract the archive into a writable folder (e.g. `%LOCALAPPDATA%\PathOfBuildingResking` or
