@@ -147,7 +147,11 @@ fn boot(script_dir: &Path, runtime_dir: &Path, game: &'static str) -> mlua::Resu
     setup_shared(&lua, &runtime_dir.join("lua"))?;
     lua.load(PRELUDE).set_name("@prelude.lua").exec()?;
 
-    lua.globals().set("arg", lua.create_sequence_from([script_dir.join("Launch.lua").to_string_lossy().into_owned()])?)?;
+    // As SimpleGraphic: arg[0] is the script, arg[1..] the command line. PoB reads arg[1] as a
+    // build link to import (pob:// handler), so the script path must not land there.
+    let arg = lua.create_sequence_from(std::env::args().skip(1))?;
+    arg.raw_set(0, script_dir.join("Launch.lua").to_string_lossy().into_owned())?;
+    lua.globals().set("arg", arg)?;
     // loadfile skips Launch.lua's leading "#@ SimpleGraphic" line, as luaL_loadfile does.
     lua.load(r#"assert(loadfile("Launch.lua"))()"#).set_name("@boot").exec()?;
     dispatch(&lua, "OnInit", ());
@@ -277,6 +281,52 @@ fn draw_install_screen(app: &App, task: &InstallTask, error: Option<&str>) {
     draw_text(format!("Copying files to {}", task.data.display()), x, y + 82.0, 18.0, GRAY);
 }
 
+/// What the loading screen draws: the app icon and the reskin's fonts.
+struct LoadingScreen {
+    icon: macroquad::texture::Texture2D,
+    title_font: Option<macroquad::text::Font>,
+    text_font: Option<macroquad::text::Font>,
+}
+
+impl LoadingScreen {
+    fn new(app: &App) -> Self {
+        use macroquad::text::load_ttf_font_from_bytes;
+        Self {
+            icon: macroquad::texture::Texture2D::from_file_with_format(app.icon, None),
+            title_font: load_ttf_font_from_bytes(host::TTF_FONTS[2]).ok(),
+            text_font: load_ttf_font_from_bytes(host::TTF_FONTS[0]).ok(),
+        }
+    }
+
+    fn draw(&self, app: &App) {
+        use macroquad::text::{TextParams, draw_text_ex, measure_text};
+        use macroquad::texture::{DrawTextureParams, draw_texture_ex};
+        use macroquad::window::{screen_height, screen_width};
+
+        // The reskin's palette (theme.lua: ground, text, faint).
+        clear_background(Color::from_rgba(0x0D, 0x12, 0x26, 255));
+        let (cx, cy) = (screen_width() / 2.0, screen_height() / 2.0);
+        let size = 96.0;
+        let params = DrawTextureParams { dest_size: Some(macroquad::math::vec2(size, size)), ..Default::default() };
+        draw_texture_ex(&self.icon, cx - size / 2.0, cy - size - 30.0, macroquad::color::WHITE, params);
+        let centered = |text: &str, y: f32, font: Option<&macroquad::text::Font>, font_size: u16, color: Color| {
+            let width = measure_text(text, font, font_size, 1.0).width;
+            draw_text_ex(text, cx - width / 2.0, y, TextParams { font, font_size, color, ..Default::default() });
+        };
+        centered(app.title, cy + 14.0, self.title_font.as_ref(), 34, Color::from_rgba(0xEC, 0xE6, 0xDA, 255));
+        centered("Loading...", cy + 50.0, self.text_font.as_ref(), 20, Color::from_rgba(0x8C, 0x96, 0xB8, 255));
+    }
+
+    /// Boot runs on this thread and takes seconds, during which the window would otherwise stay
+    /// black. Drawn twice so both swap buffers hold it.
+    async fn show(&self, app: &App) {
+        for _ in 0..2 {
+            self.draw(app);
+            next_frame().await;
+        }
+    }
+}
+
 /// First run of a read-only install (or a newer bundle): copy PoB's files with a progress
 /// screen. On failure the error stays on screen until the window is closed.
 async fn install_with_progress(app: &App, install: install::Install) -> Option<install::Layout> {
@@ -324,8 +374,10 @@ pub async fn run(app: &App) {
     prevent_quit();
     let subscriber = register_input_subscriber();
     let mut collector = InputCollector::default();
+    let loading = LoadingScreen::new(app);
 
     'restart: loop {
+        loading.show(app).await;
         let lua = match boot(&script_dir, &runtime_dir, app.game) {
             Ok(lua) => lua,
             Err(err) => {

@@ -21,7 +21,7 @@ use crate::ttf::TtfFont;
 /// SimpleGraphic's font names in its enum order, then the reskin's TrueType fonts.
 pub const FONT_NAMES: [&str; 10] =
     ["FIXED", "VAR", "VAR BOLD", "FONTIN SC", "FONTIN SC ITALIC", "FONTIN", "FONTIN ITALIC", "UI", "UI BOLD", "UI DISPLAY"];
-const TTF_FONTS: [&[u8]; 3] = [
+pub(crate) const TTF_FONTS: [&[u8]; 3] = [
     include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf"),
     include_bytes!("../assets/fonts/AtkinsonHyperlegible-Bold.ttf"),
     include_bytes!("../assets/fonts/AlegreyaSC-Bold.ttf"),
