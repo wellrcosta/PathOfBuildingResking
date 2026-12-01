@@ -8,6 +8,9 @@
 ; the app update in place) or for all users (Program Files; PoB's files are then copied to
 ; %APPDATA% on first start). Updates re-run it silently with the previous choice
 ; (src/selfupdate.rs); /relaunch=1 starts the app again afterwards.
+;
+; /DUpdateOnly builds the update setup the app downloads: the executable only (a few MB), as
+; PoB's files update through PoB's own updater. It only makes sense over an existing install.
 
 [Setup]
 AppId={#AppExe}
@@ -33,7 +36,11 @@ WizardStyle=modern
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
+#ifdef UpdateOnly
+Source: "{#SourceDir}\{#AppExe}.exe"; DestDir: "{app}"; Flags: ignoreversion
+#else
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\{#AppExe}.exe"

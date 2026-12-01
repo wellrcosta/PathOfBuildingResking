@@ -1,11 +1,13 @@
 //! Updates of the app itself (PoB's files update through PoB's own updater).
 //!
 //! `reskin/release.lua` finds a newer GitHub release and asks which asset fits this install.
-//! The asset downloads in the background and is applied when the app closes:
-//! - installer (Windows, installed by the setup): the new setup runs silently over it.
-//! - archive (Linux, writable folder): the release archive replaces the files next to the
-//!   executable. The PoB bundle is replaced only when the release's is newer than what PoB
-//!   already updated itself to.
+//! The asset downloads in the background and is applied when the app closes. Update assets
+//! carry only the executable (and Linux's install scripts): PoB's files, hundreds of MB, update
+//! through PoB's own updater.
+//! - installer (Windows, installed by the setup): the update setup runs silently over it.
+//! - archive (Linux, writable folder): the update archive replaces the files next to the
+//!   executable. A PoB bundle in it is used only when newer than what PoB already updated
+//!   itself to.
 //!
 //! Other installs (Windows zip, AppImage, read-only folders) keep the notice linking the release.
 
@@ -74,14 +76,14 @@ fn platform() -> Option<&'static str> {
     }
 }
 
-/// Name of the release asset this install updates from (named as CI publishes them), or
+/// Name of the release update asset for this install (named as CI publishes them), or
 /// `None` when it can only show the notice.
 pub fn asset_name(tag: &str) -> Option<String> {
     let app = APP.get()?;
     let platform = platform()?;
     Some(match method()? {
-        Method::Installer => format!("{}-{tag}-{platform}-setup.exe", app.name),
-        Method::Archive => format!("{}-{tag}-{platform}.tar.gz", app.name),
+        Method::Installer => format!("{}-{tag}-{platform}-update.exe", app.name),
+        Method::Archive => format!("{}-{tag}-{platform}-update.tar.gz", app.name),
     })
 }
 

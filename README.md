@@ -87,12 +87,12 @@ There are two independent update streams:
    builds Linux and Windows packages on every push; pushing a `v*` tag matching the
    `Cargo.toml` version publishes them as a GitHub release, bundled with PoB's latest release.
    The host checks for a newer release on start (`reskin/release.lua`); a click downloads it
-   and it is applied when the app closes or restarts (`src/selfupdate.rs`):
-   - Windows, installed with the setup: the new setup runs silently, with the same choice of
-     current user or all users.
-   - Linux, installed with `install.sh` (or any writable folder): the release archive replaces
-     the files next to the executable; PoB's bundle only when it is newer than what PoB
-     already updated itself to.
+   and it is applied when the app closes or restarts (`src/selfupdate.rs`). It downloads the
+   release's small update asset (the executable only; PoB's files update through PoB):
+   - Windows, installed with the setup: `<app>-<tag>-windows-x64-update.exe` runs silently,
+     with the same choice of current user or all users.
+   - Linux, installed with `install.sh` (or any writable folder):
+     `<app>-<tag>-linux-x64-update.tar.gz` replaces the files next to the executable.
    - Windows zip, AppImage or read-only folders: the notice opens the release page.
 
 ## Packaging

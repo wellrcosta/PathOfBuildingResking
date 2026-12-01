@@ -68,8 +68,15 @@ jobs:
                 "/DAppExe=$app" "/DAppTitle=$title" "/DGame=$game" "/DAppVersion=$version" \
                 "/DSourceDir=$(cygpath -w "$PWD/dist/$game")" "/DOutputDir=$(cygpath -w "$PWD")" \
                 "/DOutputName=$name-setup" "$(cygpath -w installer/windows.iss)"
+              # Update setup for the in-app updater: the executable only.
+              MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp /DUpdateOnly \
+                "/DAppExe=$app" "/DAppTitle=$title" "/DGame=$game" "/DAppVersion=$version" \
+                "/DSourceDir=$(cygpath -w "$PWD/dist/$game")" "/DOutputDir=$(cygpath -w "$PWD")" \
+                "/DOutputName=$name-update" "$(cygpath -w installer/windows.iss)"
             else
               tar -czf "$name.tar.gz" -C "dist/$game" .
+              # Update archive for the in-app updater: no PoB bundle.
+              tar -czf "$name-update.tar.gz" -C "dist/$game" "$app" install.sh uninstall.sh
             fi
           done
 
@@ -80,6 +87,7 @@ jobs:
             *.zip
             *.tar.gz
             *-setup.exe
+            *-update.exe
           if-no-files-found: error
 
   release:
