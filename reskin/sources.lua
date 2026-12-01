@@ -96,12 +96,13 @@ local function grouped(build, rows, format)
 	return list
 end
 
-local function tabulate(build, modType, names, onSkill)
-	local player = build.calcsTab.mainEnv.player
-	if onSkill and player.mainSkill then
-		return player.mainSkill.skillModList:Tabulate(modType, player.mainSkill.skillCfg, unpack(names))
+-- `actorName`: "player" (default) or "minion" (the main skill's minion).
+local function tabulate(build, modType, names, onSkill, actorName)
+	local actor = build.calcsTab.mainEnv[actorName or "player"]
+	if onSkill and actor.mainSkill then
+		return actor.mainSkill.skillModList:Tabulate(modType, actor.mainSkill.skillCfg, unpack(names))
 	end
-	return player.modDB:Tabulate(modType, nil, unpack(names))
+	return actor.modDB:Tabulate(modType, nil, unpack(names))
 end
 
 local function signed(amount, suffix)
@@ -153,21 +154,27 @@ local function resistance(build, element)
 	return { title = ELEMENT_NAMES[element] .. " resistance", value = theme.percent(value), subtitle = subtitle, lines = finish(lines) }
 end
 
-local function increasedAndBase(build, names, title, valueText, onSkill)
-	local base = grouped(build, tabulate(build, "BASE", names, onSkill), "")
-	local inc = grouped(build, tabulate(build, "INC", names, onSkill), "% increased")
+local function increasedAndBase(build, names, title, valueText, onSkill, actorName)
+	local base = grouped(build, tabulate(build, "BASE", names, onSkill, actorName), "")
+	local inc = grouped(build, tabulate(build, "INC", names, onSkill, actorName), "% increased")
 	return { title = title, value = valueText, subtitle = "Click a line to go to it.", lines = finish(append(base, inc)) }
 end
 
-local function critChance(build)
+-- Outputs of the player, or of the main skill's minion.
+local function outputOf(build, actorName)
 	local output = build.calcsTab.mainOutput
-	local lines = grouped(build, tabulate(build, "INC", { "CritChance" }, true), "%")
+	return actorName == "minion" and output.Minion or output
+end
+
+local function critChance(build, actorName)
+	local output = outputOf(build, actorName)
+	local lines = grouped(build, tabulate(build, "INC", { "CritChance" }, true, actorName), "%")
 	local total = 0
 	for _, line in ipairs(lines) do
 		total = total + line.amount
 	end
 	return {
-		title = "Crit chance",
+		title = actorName == "minion" and "Minion crit chance" or "Crit chance",
 		value = theme.percent(output.CritChance or 0),
 		subtitle = string.format("%d%% increased crit chance, from:", total),
 		lines = finish(lines),
@@ -213,8 +220,8 @@ local DAMAGE_PARTS = {
 	{ "DecayDPS", "Decay" },
 }
 
-local function damage(build)
-	local output = build.calcsTab.mainOutput
+local function damage(build, actorName)
+	local output = outputOf(build, actorName)
 	local lines = { }
 	for _, part in ipairs(DAMAGE_PARTS) do
 		local amount = output[part[1]]
@@ -227,7 +234,8 @@ local function damage(build)
 		table.insert(lines, { label = "Uses per second", value = string.format("%.2f", output.Speed), target = { view = "CALCS" } })
 	end
 	local total = output.CombinedDPS or output.TotalDPS or 0
-	return { title = "Damage per second", value = theme.number(total), subtitle = "The full calculation is in Stats.", lines = lines }
+	local title = actorName == "minion" and "Minion damage per second" or "Damage per second"
+	return { title = title, value = theme.number(total), subtitle = "The full calculation is in Stats.", lines = lines }
 end
 
 local HIT_TYPES = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
@@ -250,13 +258,30 @@ local function hitPool(build)
 	}
 end
 
+-- One line per skill reserving `pool`, from PoB's reservation breakdown (built in Calcs mode).
+local function reservationLines(build, pool)
+	local breakdown = build.calcsTab.calcsEnv and build.calcsTab.calcsEnv.player.breakdown[pool .. "Reserved"]
+	local lines = { }
+	for _, reservation in ipairs(breakdown and breakdown.reservations or { }) do
+		local total = reservation.total
+		table.insert(lines, {
+			label = reservation.skillName,
+			detail = "reserves",
+			value = type(total) == "number" and theme.number(total) or tostring(total),
+			target = { view = "SKILLS" },
+		})
+	end
+	return lines
+end
+
 local function reserved(build, pool)
 	local output = build.calcsTab.mainOutput
 	local lines = {
 		{ label = "Total", value = theme.number(output[pool] or 0) },
 		{ label = "Reserved by skills", value = theme.number(output[pool .. "Reserved"] or 0), target = { view = "SKILLS" } },
-		{ label = "Free", value = theme.number(output[pool .. "Unreserved"] or 0) },
 	}
+	append(lines, reservationLines(build, pool))
+	table.insert(lines, { label = "Free", value = theme.number(output[pool .. "Unreserved"] or 0) })
 	local regen = output[pool .. "Regen"] or output[pool .. "RegenRecovery"]
 	if regen then
 		table.insert(lines, { label = "Regenerated per second", value = theme.number(regen) })
@@ -292,6 +317,13 @@ local BUILDERS = {
 		local value = output.CritMultiplier and string.format("x%.2f", output.CritMultiplier) or "-"
 		return increasedAndBase(build, { "CritMultiplier" }, "Crit multiplier", value, true)
 	end,
+	MinionDamage = function(build) return damage(build, "minion") end,
+	MinionCritChance = function(build) return critChance(build, "minion") end,
+	MinionCritMultiplier = function(build)
+		local output = outputOf(build, "minion")
+		local value = output.CritMultiplier and string.format("x%.2f", output.CritMultiplier) or "-"
+		return increasedAndBase(build, { "CritMultiplier" }, "Minion crit multiplier", value, true, "minion")
+	end,
 	FireResist = function(build) return resistance(build, "Fire") end,
 	ColdResist = function(build) return resistance(build, "Cold") end,
 	LightningResist = function(build) return resistance(build, "Lightning") end,
@@ -302,6 +334,17 @@ local BUILDERS = {
 	Evasion = function(build) return defencePool(build, "Evasion", "Evasion") end,
 	Mana = function(build) return reserved(build, "Mana") end,
 	Spirit = function(build) return reserved(build, "Spirit") end,
+	MovementSpeed = function(build)
+		local speed = build.calcsTab.mainOutput.EffectiveMovementSpeedMod or 1
+		local percent = (speed - 1) * 100
+		local lines = grouped(build, tabulate(build, "INC", { "MovementSpeed" }), "% increased")
+		return {
+			title = "Movement speed",
+			value = (percent >= 0 and "+" or "") .. theme.percent(percent),
+			subtitle = "Increases, and where they come from:",
+			lines = finish(lines),
+		}
+	end,
 	Block = function(build) return block(build, "attack") end,
 	SpellBlock = function(build) return block(build, "spell") end,
 }

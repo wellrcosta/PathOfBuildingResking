@@ -71,10 +71,56 @@ local function drawButton(self, viewPort, noTooltip)
 	end
 end
 
+local function dropDownStyle(dropDown)
+	if not dropDown:IsEnabled() then
+		return BUTTON_STYLES.disabled
+	elseif dropDown.dropped or dropDown:IsMouseOver() then
+		return BUTTON_STYLES.hover
+	end
+	return BUTTON_STYLES.normal
+end
+
+-- PoB's DropDownControl:Draw (different in PoE1 and PoE2) runs as is; only its two body
+-- rectangles (border and fill) are skipped, replaced by a rounded box in the button style, and
+-- the open list's white border takes the hover border color. The list, arrow and text keep
+-- PoB's drawing, recolored by style.lua.
+local function wrapDropDownDraw(originalDraw)
+	return function(self, viewPort, noTooltip)
+		if self.otherDragSource then
+			return originalDraw(self, viewPort, noTooltip)
+		end
+		local x, y = self:GetPos()
+		local width, height = self:GetSize()
+		local style = dropDownStyle(self)
+		theme.box(x, y, width, height, style.fill, style.border, math.min(5, height / 4))
+		local drawImage = DrawImage
+		DrawImage = function(handle, left, top, w, h, ...)
+			local isBorder = left == x and top == y and w == width and h == height
+			local isFill = left == x + 1 and top == y + 1 and w == width - 2 and h == height - 2
+			if handle == nil and (isBorder or isFill) then
+				return
+			end
+			local isListBorder = handle == nil and left == x and w == self.droppedWidth and h == self.dropHeight + 4
+			if isListBorder then
+				theme.fill(BUTTON_STYLES.hover.border)
+			end
+			return drawImage(handle, left, top, w, h, ...)
+		end
+		local ok, result = pcall(originalDraw, self, viewPort, noTooltip)
+		DrawImage = drawImage
+		if not ok then
+			error(result, 0)
+		end
+		return result
+	end
+end
+
 function controls.apply()
 	local button = theme.newControl("ButtonControl", nil, { 0, 0, 10, 10 }, "", function() end)
 	local buttonClass = getmetatable(button)
 	buttonClass.Draw = drawButton
+	local dropDownClass = getmetatable(theme.newControl("DropDownControl", nil, { 0, 0, 10, 10 }, { }, function() end))
+	dropDownClass.Draw = wrapDropDownDraw(dropDownClass.Draw)
 end
 
 return controls

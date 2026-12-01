@@ -207,20 +207,25 @@ end
 local function resources(output)
 	local rows = { }
 	if positive(output.Mana) then
-		table.insert(rows, { "Mana", theme.number(output.ManaUnreserved or output.Mana) .. " free of " .. theme.number(output.Mana) })
+		table.insert(rows, { "Mana", theme.number(output.ManaUnreserved or output.Mana) .. " free of " .. theme.number(output.Mana), key = "Mana" })
 	end
 	if positive(output.ManaCost) then
 		table.insert(rows, { "Mana cost", theme.number(output.ManaCost) .. " per use" })
 	end
 	if positive(output.Spirit) then
-		table.insert(rows, { "Spirit", theme.number(output.SpiritUnreserved or output.Spirit) .. " free of " .. theme.number(output.Spirit) })
+		table.insert(rows, { "Spirit", theme.number(output.SpiritUnreserved or output.Spirit) .. " free of " .. theme.number(output.Spirit), key = "Spirit" })
 	end
 	if output.EffectiveMovementSpeedMod then
 		local percent = (output.EffectiveMovementSpeedMod - 1) * 100
-		table.insert(rows, { "Movement speed", (percent >= 0 and "+" or "") .. theme.percent(percent) })
+		table.insert(rows, { "Movement speed", (percent >= 0 and "+" or "") .. theme.percent(percent), key = "MovementSpeed" })
 	end
 	if output.Str and output.Dex and output.Int then
-		table.insert(rows, { "Attributes", string.format("%d str, %d dex, %d int", output.Str, output.Dex, output.Int) })
+		local parts = {
+			{ text = string.format("%d str", output.Str), key = "Str" },
+			{ text = string.format("%d dex", output.Dex), key = "Dex" },
+			{ text = string.format("%d int", output.Int), key = "Int" },
+		}
+		table.insert(rows, { "Attributes", string.format("%d str, %d dex, %d int", output.Str, output.Dex, output.Int), parts = parts })
 	end
 	return rows
 end
@@ -244,9 +249,9 @@ function overview.model(output, info)
 		source, subject = output.Minion, "minion"
 	end
 	local total, parts = totalDamage(source)
-	-- Source explanations read the player's stats, so they don't apply to minion damage.
+	-- Minion damage is explained from the minion's own stats (sources.lua "Minion*" keys).
 	local function key(name)
-		return not subject and name or nil
+		return subject and ("Minion" .. name) or name
 	end
 	local insightList = insights(output, info)
 	table.sort(insightList, function(a, b) return KIND_ORDER[a.kind] < KIND_ORDER[b.kind] end)
@@ -622,6 +627,26 @@ local function drawGear(model, x, y, w, buttons, actions)
 	return y + h
 end
 
+-- A Resources value, right-aligned at `right`. Rows with parts (attributes) get one hover
+-- area per part, so each number explains itself.
+local function drawResourceValue(row, right, y, buttons)
+	if not row.parts then
+		theme.text(right, y, 14, "UI", colors.text, row[2], "RIGHT_X")
+		return
+	end
+	local px = right - theme.width(14, "UI", row[2])
+	for index, part in ipairs(row.parts) do
+		local partW = theme.width(14, "UI", part.text)
+		theme.text(px, y, 14, "UI", colors.text, part.text)
+		table.insert(buttons, { x = px - 2, y = y - 3, w = partW + 4, h = 22, sourceKey = part.key })
+		px = px + partW
+		if index < #row.parts then
+			theme.text(px, y, 14, "UI", colors.text, ", ")
+			px = px + theme.width(14, "UI", ", ")
+		end
+	end
+end
+
 local function drawSide(model, x, y, w, buttons, actions)
 	SetDrawLayer(nil, 2)
 	local cy = y
@@ -657,7 +682,10 @@ local function drawSide(model, x, y, w, buttons, actions)
 		local ry = cy + 46
 		for _, row in ipairs(model.resources) do
 			theme.text(x + 18, ry, 14, "UI", colors.muted, row[1])
-			theme.text(x + w - 18, ry, 14, "UI", colors.text, row[2], "RIGHT_X")
+			drawResourceValue(row, x + w - 18, ry, buttons)
+			if row.key then
+				table.insert(buttons, { x = x + 18, y = ry - 3, w = w - 36, h = 22, sourceKey = row.key })
+			end
 			ry = ry + 24
 		end
 		cy = cy + h + 14
