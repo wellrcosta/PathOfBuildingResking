@@ -122,7 +122,21 @@ end
 -- calculation pass each, then a full rebuild so PoB's shared calculation state is intact.
 
 local function totals(output)
-	return { damage = theme.finite(output.CombinedDPS or output.TotalDPS), defense = theme.finite(output.TotalEHP) }
+	return { damage = output.CombinedDPS or output.TotalDPS, defense = output.TotalEHP }
+end
+
+-- How much an option adds: `with` over `without`, minus one. Infinite values (PoB returns them
+-- for some setups): an option that makes a value infinite gives math.huge (shown as such), one
+-- whose removal makes it infinite adds nothing.
+local function gain(with, without)
+	if type(with) ~= "number" or type(without) ~= "number" or with ~= with or without ~= without then
+		return 0
+	elseif without == math.huge then
+		return 0
+	elseif with == math.huge then
+		return math.huge
+	end
+	return with > 0 and with / math.max(without, 1) - 1 or 0
 end
 
 local function impactEntry(build)
@@ -151,8 +165,8 @@ local function measureNext(build, assumed)
 			if ok and env then
 				local after = totals(env.player.output)
 				entry.values[var] = {
-					damage = entry.base.damage > 0 and entry.base.damage / math.max(after.damage, 1) - 1 or 0,
-					defense = entry.base.defense > 0 and entry.base.defense / math.max(after.defense, 1) - 1 or 0,
+					damage = gain(entry.base.damage, after.damage),
+					defense = gain(entry.base.defense, after.defense),
 				}
 			end
 			entry.pending = true
@@ -177,7 +191,11 @@ local function impactText(value)
 	if math.abs(damage) < 0.005 and math.abs(defense) < 0.005 then
 		return "no change", colors.faint
 	end
-	if math.abs(damage) >= math.abs(defense) then
+	if damage == math.huge then
+		return "makes damage infinite", colors.good
+	elseif defense == math.huge then
+		return "makes defense infinite", "7FB8FF"
+	elseif math.abs(damage) >= math.abs(defense) then
 		return string.format("%+d%% damage", math.floor(damage * 100 + 0.5)), damage > 0 and colors.good or colors.bad
 	end
 	return string.format("%+d%% defense", math.floor(defense * 100 + 0.5)), defense > 0 and "7FB8FF" or colors.bad

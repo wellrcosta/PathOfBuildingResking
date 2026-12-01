@@ -234,6 +234,18 @@ local function drawIcon(slot, item, x, y, size)
 	end
 end
 
+-- Why an off-hand slot is empty when the main-hand weapon takes both hands. Bows are left
+-- out: their off-hand holds a quiver.
+local function twoHandedReason(itemsTab, slot)
+	local suffix = slot.slotName:match("^Weapon 2(.*)$")
+	local mainHand = suffix and itemsTab.slots["Weapon 1" .. suffix]
+	local weapon = mainHand and itemsTab.items[mainHand.selItemId]
+	local tags = weapon and weapon.base and weapon.base.tags
+	if tags and tags.twohand and not tags.bow then
+		return itemName(weapon) .. " uses both hands"
+	end
+end
+
 local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	local item = itemsTab.items[slot.selItemId]
 	local selected = state.selected == slot.slotName
@@ -245,7 +257,9 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	local tx = x + 18 + iconSize
 	local textW = w - (tx - x) - 12
 	if not item then
-		theme.text(tx, y + h / 2 - 9, 16, "UI", colors.faint, fit(16, "UI", "Empty " .. (slot.label or slot.slotName), textW))
+		local reason = twoHandedReason(itemsTab, slot)
+		local label = reason and ("Empty: " .. reason) or ("Empty " .. (slot.label or slot.slotName))
+		theme.text(tx, y + h / 2 - 9, 16, "UI", colors.faint, fit(16, "UI", label, textW))
 	else
 		local loss, lossColor = lossText(impacts[slot.slotName])
 		local lossW = loss and theme.width(14, "UI BOLD", loss) + 10 or 0
@@ -423,6 +437,38 @@ end
 
 -- Detail panel -----------------------------------------------------------------------------
 
+-- Rounds half away from zero, so -100% stays -100%.
+local function round(value)
+	return value >= 0 and math.floor(value + 0.5) or -math.floor(-value + 0.5)
+end
+
+local function changeText(stat, before, change)
+	if stat[3] == "relative" then
+		return before > 0 and string.format("%+d%%", round(change / before * 100)) or theme.number(change)
+	elseif stat[3] == "points" then
+		return string.format("%+d%%", round(change))
+	end
+	return string.format("%+d", round(change))
+end
+
+-- One "without it" line, or nil when the stat doesn't move. PoB returns infinite values on
+-- some setups (EHP, damage): those are named rather than turned into a percentage.
+local function impactLine(stat, base, output)
+	local key = stat[1]
+	local rawBefore = base[key] or (stat.fallback and base[stat.fallback])
+	local rawAfter = output[key] or (stat.fallback and output[stat.fallback])
+	local beforeInfinite, afterInfinite = rawBefore == math.huge, rawAfter == math.huge
+	if beforeInfinite ~= afterInfinite then
+		return { label = stat[2], text = afterInfinite and "becomes infinite" or "no longer infinite", bad = beforeInfinite }
+	end
+	local before, after = theme.finite(rawBefore), theme.finite(rawAfter)
+	local change = after - before
+	if math.abs(change) < 0.5 then
+		return nil
+	end
+	return { label = stat[2], text = changeText(stat, before, change), bad = change < 0 }
+end
+
 local function impactOf(build, slotName)
 	local cached = state.impacts[slotName]
 	if cached and cached.revision == build.outputRevision then
@@ -432,20 +478,9 @@ local function impactOf(build, slotName)
 	local ok, output = pcall(calcFunc, { repSlotName = slotName })
 	local lines = { }
 	for _, stat in ipairs(ok and output and IMPACT_STATS or { }) do
-		local key = stat[1]
-		local before = theme.finite(base[key] or (stat.fallback and base[stat.fallback]))
-		local after = theme.finite(output[key] or (stat.fallback and output[stat.fallback]))
-		local change = after - before
-		if math.abs(change) >= 0.5 then
-			local text
-			if stat[3] == "relative" then
-				text = before > 0 and string.format("%+d%%", math.floor(change / before * 100 + (change > 0 and 0.5 or -0.5))) or theme.number(change)
-			elseif stat[3] == "points" then
-				text = string.format("%+d%%", math.floor(change + 0.5))
-			else
-				text = string.format("%+d", math.floor(change + 0.5))
-			end
-			table.insert(lines, { label = stat[2], text = text, bad = change < 0 })
+		local line = impactLine(stat, base, output)
+		if line then
+			table.insert(lines, line)
 		end
 	end
 	state.impacts[slotName] = { revision = build.outputRevision, lines = lines }
@@ -666,6 +701,11 @@ local function drawDetailContent(build, width)
 	theme.text(cx, cy, 13, "UI", colors.faint, slot.nodeId and "Jewel in your tree" or slot.label or slot.slotName)
 	if not item then
 		theme.text(cx, cy + 20, 22, "UI BOLD", colors.faint, "Empty")
+		local reason = twoHandedReason(itemsTab, slot)
+		if reason then
+			theme.text(cx, cy + 50, 14, "UI", colors.muted, reason .. ", so nothing goes here.")
+			cy = cy + 24
+		end
 		return drawSwaps(itemsTab, slot, cx, cy + 64, inner)
 	end
 	theme.text(cx, cy + 18, 24, "UI DISPLAY", RARITY_COLORS[item.rarity] or colors.text, itemName(item))

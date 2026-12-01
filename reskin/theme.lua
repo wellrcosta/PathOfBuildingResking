@@ -72,6 +72,20 @@ function theme.finite(value)
 	return (type(value) == "number" and value == value and value > -math.huge and value < math.huge) and value or 0
 end
 
+-- Share of `before` lost when it becomes `after` (negative for a gain). PoB returns infinite
+-- values for some setups (EHP, damage): becoming infinite loses nothing, losing an infinite
+-- value loses all of it.
+function theme.loss(before, after)
+	if type(before) ~= "number" or type(after) ~= "number" or before ~= before or after ~= after then
+		return 0
+	elseif after == math.huge then
+		return 0
+	elseif before == math.huge then
+		return 1
+	end
+	return before > 0 and 1 - after / before or 0
+end
+
 function theme.number(value)
 	if value == nil then
 		return "-"

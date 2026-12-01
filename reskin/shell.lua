@@ -59,11 +59,44 @@ local function panelHidden()
 	return state.panelHidden
 end
 
+-- The panel's hidden state is kept between sessions in a small file next to PoB's
+-- Settings.xml (PoB's own settings file only keeps what PoB knows).
+local SETTINGS_FILE = "Resking.cfg"
+
+local function settingsPath()
+	return main and main.userPath and (main.userPath .. SETTINGS_FILE)
+end
+
+local function loadPanelHidden()
+	local path = settingsPath()
+	local file = path and io.open(path, "r")
+	if not file then
+		return
+	end
+	for line in file:lines() do
+		local value = line:match("^panelHidden=(%a+)$")
+		if value then
+			state.panelHidden = value == "true"
+		end
+	end
+	file:close()
+end
+
+local function savePanelHidden()
+	local path = settingsPath()
+	local file = path and io.open(path, "w")
+	if file then
+		file:write("panelHidden=", tostring(state.panelHidden), "\n")
+		file:close()
+	end
+end
+
 local function setPanelHidden(hidden)
 	if needsWidth() then
 		state.widePanelOpen = not hidden
 	else
 		state.panelHidden = hidden
+		savePanelHidden()
 	end
 end
 
@@ -530,5 +563,7 @@ end
 -- Exposed for tests.
 shell.pointChips = pointChips
 shell.panelRows = panelRows
+
+loadPanelHidden()
 
 return shell

@@ -506,9 +506,30 @@ local function scrollBy(field, contentField, rect, step)
 	state[field] = math.max(0, math.min(state[field] + step, maxScroll))
 end
 
+local SHORTCUTS = {
+	z = function(build)
+		build.calcsTab:Undo()
+		build.buildFlag = true
+	end,
+	y = function(build)
+		build.calcsTab:Redo()
+		build.buildFlag = true
+	end,
+	f = function()
+		state.host:SelectControl(state.search)
+	end,
+}
+
 function stats.input(build, inputEvents, viewport)
 	if state.build ~= build then
 		return
+	end
+	-- PoB's Calcs shortcuts: undo/redo its settings (skill part, stages...), find a stat.
+	for id, event in ipairs(inputEvents) do
+		if event.type == "KeyDown" and IsKeyDown("CTRL") and SHORTCUTS[event.key] then
+			SHORTCUTS[event.key](build)
+			inputEvents[id] = nil
+		end
 	end
 	state.host:ProcessControlsInput(inputEvents, viewport)
 	local cursorX, cursorY = GetCursorPos()

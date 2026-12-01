@@ -52,7 +52,9 @@ local SCROLL_STEP = 60
 
 -- What the build loses without each equipped item. Recalculated after each build change, a
 -- few slots per frame so the first look at the overview doesn't stall on one long frame.
-local GEAR_SLOTS_PER_FRAME = 3
+-- Gear worth is measured while a frame has time left: several slots per frame on light
+-- builds, one on heavy ones (a single PoB calculation can take 40+ ms).
+local GEAR_MEASURE_BUDGET_MS = 12
 local gearImpactCache = { }
 local function gearImpact(build, slotNames)
 	local cache = gearImpactCache
@@ -65,25 +67,24 @@ local function gearImpact(build, slotNames)
 			revision = build.outputRevision,
 			value = { },
 			tried = { },
-			baseDamage = theme.finite(baseOutput.CombinedDPS or baseOutput.TotalDPS),
-			baseDefense = theme.finite(baseOutput.TotalEHP),
 		}
 		gearImpactCache = cache
 	end
 	-- Slots are measured on demand (the overview and the items tab ask for different lists).
-	local measured = 0
+	local started = GetTime()
 	for _, slotName in ipairs(slotNames) do
-		if measured >= GEAR_SLOTS_PER_FRAME then
+		if GetTime() - started >= GEAR_MEASURE_BUDGET_MS then
 			break
 		end
 		if not cache.tried[slotName] then
 			cache.tried[slotName] = true
-			measured = measured + 1
 			local ok, output = pcall(calcFunc, { repSlotName = slotName })
 			if ok and output then
+				-- Compared with the base of this same calculator: one kept from an earlier frame can
+				-- belong to another calculation (the overview's "without buffs" pass).
 				cache.value[slotName] = {
-					damage = cache.baseDamage > 0 and 1 - theme.finite(output.CombinedDPS or output.TotalDPS) / cache.baseDamage or 0,
-					defense = cache.baseDefense > 0 and 1 - theme.finite(output.TotalEHP) / cache.baseDefense or 0,
+					damage = theme.loss(baseOutput.CombinedDPS or baseOutput.TotalDPS, output.CombinedDPS or output.TotalDPS),
+					defense = theme.loss(baseOutput.TotalEHP, output.TotalEHP),
 				}
 			end
 		end
@@ -147,6 +148,13 @@ local function emptySlots(build)
 	return empty
 end
 
+-- PoE2 keeps skill flags per stat set, PoE1 on the skill.
+local function isAttack(skill)
+	local statSet = skill.activeEffect and skill.activeEffect.statSet
+	local flags = statSet and statSet.skillFlags or skill.skillFlags or { }
+	return flags.attack or false
+end
+
 local function buildInfo(build, output)
 	local info = {
 		assumptions = assumptions.labels(build),
@@ -159,11 +167,11 @@ local function buildInfo(build, output)
 	local skill = env and env.player and env.player.mainSkill
 	if skill then
 		info.skillName = skill.activeEffect and skill.activeEffect.grantedEffect and skill.activeEffect.grantedEffect.name
-		-- PoE2 keeps skill flags per stat set, PoE1 on the skill.
-		local statSet = skill.activeEffect and skill.activeEffect.statSet
-		local flags = statSet and statSet.skillFlags or skill.skillFlags or { }
-		info.isAttack = flags.attack or false
+		info.isAttack = isAttack(skill)
 	end
+	-- A minion skill's damage is the minion's own skill: attacks or spells.
+	local minionSkill = env and env.minion and env.minion.mainSkill
+	info.minionIsAttack = minionSkill and isAttack(minionSkill) or false
 	local ok, flag = pcall(function() return env.modDB:Flag(nil, "ChaosInoculation") end)
 	info.chaosInoculation = (ok and flag) or ((output.Life or 0) <= 1 and output.ChaosMaximumHitTaken == math.huge)
 	return info

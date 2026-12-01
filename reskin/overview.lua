@@ -230,7 +230,7 @@ local function resources(output)
 	return rows
 end
 
--- info: { skillName, isAttack, chaosInoculation, assumptions = { "3 power charges", ... } }
+-- info: { skillName, isAttack, minionIsAttack, chaosInoculation, assumptions = { "3 power charges", ... } }
 local function totalDamage(output)
 	local parts = damageParts(output)
 	local partsTotal = 0
@@ -267,7 +267,7 @@ function overview.model(output, info)
 			parts = parts,
 			tiles = {
 				{ label = "average hit", key = key("Damage"), value = theme.number(positive(source.AverageHit) or source.AverageDamage) },
-				{ label = info.isAttack and "attacks per second" or "casts per second", key = key("Damage"), value = source.Speed and string.format("%.2f", source.Speed) or "-" },
+				{ label = (subject and info.minionIsAttack or not subject and info.isAttack) and "attacks per second" or "casts per second", key = key("Damage"), value = source.Speed and string.format("%.2f", source.Speed) or "-" },
 				{ label = "crit chance", key = key("CritChance"), value = theme.percent(source.CritChance) },
 				{ label = "crit multiplier", key = key("CritMultiplier"), value = source.CritMultiplier and string.format("x%.2f", source.CritMultiplier) or "-" },
 			},

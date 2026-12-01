@@ -298,7 +298,7 @@ end
 -- rebuild afterwards puts every shared calculation state back the way PoB keeps it.
 
 local function readTotals(output)
-	return { damage = theme.finite(output.CombinedDPS or output.TotalDPS), defense = theme.finite(output.TotalEHP) }
+	return { damage = output.CombinedDPS or output.TotalDPS, defense = output.TotalEHP }
 end
 
 local function worthEntry(build, group)
@@ -332,8 +332,8 @@ local function measureNext(build, group)
 	if ok and env then
 		local totals = readTotals(env.player.output)
 		entry.values[gem] = {
-			damage = entry.base.damage > 0 and 1 - totals.damage / entry.base.damage or 0,
-			defense = entry.base.defense > 0 and 1 - totals.defense / entry.base.defense or 0,
+			damage = theme.loss(entry.base.damage, totals.damage),
+			defense = theme.loss(entry.base.defense, totals.defense),
 		}
 	end
 end
