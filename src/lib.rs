@@ -348,7 +348,10 @@ pub async fn run(app: &App) {
                 let updated = host.exit_requested && host.restart_after_exit;
                 (host.restart_requested || updated, host.exit_requested && !updated)
             };
-            if exit || (is_quit_requested() && can_exit(&lua)) {
+            // With the app's own update ready, a restart (PoB's update) becomes: install it and
+            // start the new executable, which loads PoB's updated files.
+            let app_update = restart && selfupdate::relaunch_requested();
+            if exit || app_update || (is_quit_requested() && can_exit(&lua)) {
                 dispatch(&lua, "OnExit", ());
                 selfupdate::apply_on_exit();
                 return;
@@ -519,7 +522,7 @@ mod tests {
             local summary = overview.summaryText(poe1, { className = "Elementalist", level = 100 })
             assert(summary:find("Ethereal Knives (Elementalist, level 100)", 1, true), summary)
             assert(summary:find("Damage: 38.8M per second", 1, true), summary)
-            assert(summary:find("Resistances: 75 / 80 / 76 (all at or over cap)", 1, true), summary)
+            assert(summary:find("Resistances: 75 / 80 / 76 / immune (elements capped, chaos immune)", 1, true), summary)
 
             -- PoE2-style fresh character: uncapped resists, Spirit, attack skill
             local poe2 = overview.model({

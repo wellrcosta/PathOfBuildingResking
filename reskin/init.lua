@@ -14,14 +14,13 @@ function main:DrawBackground(viewPort)
 	SetDrawLayer(nil, 0)
 end
 local release = require("reskin.release")
+release.install()
 release.check(GetHostVersion and GetHostVersion())
 local originalMainFrame = main.OnFrame
 function main:OnFrame(...)
 	require("reskin.shell").beginFrame()
-	local _, screenHeight = GetVirtualScreenSize()
-	release.input(self.inputEvents, screenHeight)
+	release.frame()
 	originalMainFrame(self, ...)
-	release.draw(screenHeight)
 end
 
 local overview = require("reskin.overview")

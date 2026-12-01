@@ -88,14 +88,16 @@ There are two independent update streams:
 2. **This host (the Rust apps)**: through this repo's releases. CI (`.github/workflows/build.yml`)
    builds Linux and Windows packages on every push; pushing a `v*` tag matching the
    `Cargo.toml` version publishes them as a GitHub release, bundled with PoB's latest release.
-   The host checks for a newer release on start (`reskin/release.lua`); a click downloads it
-   and it is applied when the app closes or restarts (`src/selfupdate.rs`). It downloads the
-   release's small update asset (the executable only; PoB's files update through PoB):
+   Both go through PoB's own update button (`reskin/release.lua`): the app checks for a newer
+   release on start and with "Check for Update", downloads its small update asset (the
+   executable only) in the background, and then PoB's "Update Ready" button and popup list it
+   above PoB's own changes. Update applies PoB's files, then the app's executable on restart
+   (`src/selfupdate.rs`); downloads are checked against the SHA-256 digest GitHub lists.
    - Windows, installed with the setup: `<app>-<tag>-windows-x64-update.exe` runs silently,
      with the same choice of current user or all users.
    - Linux, installed with `install.sh` (or any writable folder):
      `<app>-<tag>-linux-x64-update.tar.gz` replaces the files next to the executable.
-   - Windows zip, AppImage or read-only folders: the notice opens the release page.
+   - Windows zip, AppImage or read-only folders: Update opens the release page.
 
 ## Packaging
 

@@ -175,6 +175,11 @@ pub fn request_relaunch() {
     RELAUNCH.store(true, Ordering::Relaxed);
 }
 
+/// A downloaded update waits and the app was asked to start again after installing it.
+pub fn relaunch_requested() -> bool {
+    RELAUNCH.load(Ordering::Relaxed) && state().staged.is_some()
+}
+
 /// Called when the app closes: applies a downloaded update, if any.
 pub fn apply_on_exit() {
     let Some(staged) = state().staged.take() else { return };
