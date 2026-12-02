@@ -149,15 +149,28 @@ local function resolveByText(entry)
 		return
 	end
 	local values = { }
-	local text = StripEscapes(entry.formattedLines[1]):gsub("%d+%.?%d*", function(number)
+	local function addValue(number)
 		table.insert(values, tonumber(number))
 		return "#"
-	end)
-	local stat = trade.stat(entry.type, text)
-	if stat then
-		entry.tradeIds = { stat.id }
-		entry.value = #values > 0 and math.floor((values[1] + values[#values]) / 2) or nil
 	end
+	-- A roll range ("(10-20)", a unique line not rolled yet) is one "#": any roll will do, so its
+	-- low end is the value.
+	local text = StripEscapes(entry.formattedLines[1]):gsub("%((%d+%.?%d*)%-%d+%.?%d*%)", addValue):gsub("%d+%.?%d*", addValue)
+	local stat, invert = trade.stat(entry.type, text), false
+	if not stat then
+		-- The site only has the "increased" / "more" side: "30% reduced" is "-30% increased".
+		local opposite = text:gsub("reduced", "increased"):gsub("less", "more")
+		stat, invert = opposite ~= text and trade.stat(entry.type, opposite), true
+	end
+	if stat then
+		entry.tradeIds, entry.invert = { stat.id }, invert
+		entry.value = #values > 0 and (values[1] + values[#values]) / 2 or nil
+	end
+end
+
+-- An entry the trade site has no stat for: shown, but it can't be searched for.
+local function unsearchable(entry)
+	return #entry.tradeIds == 0 and statIndex.byText ~= nil
 end
 
 -- The text PoB's trade entries carry for each line PoB can't read ("Not supported in PoB yet").
@@ -268,9 +281,12 @@ function trade.minimum(entry, strictness)
 	if entry.minOverride then
 		return entry.minOverride
 	end
-	-- Rounded, not truncated: 80% of a +2 gem level mod must stay 2, not become 1.
+	-- Rounded, not truncated: 80% of a +2 gem level mod must stay 2, not become 1. Values with
+	-- decimals ("0.2 Charges per Second") keep one, or the minimum would be 0.
 	local min = entry.value * strictness / 100
-	return min >= 0 and math.floor(min + 0.5) or math.ceil(min - 0.5)
+	local scale = entry.value % 1 ~= 0 and 10 or 1
+	min = min * scale
+	return (min >= 0 and math.floor(min + 0.5) or math.ceil(min - 0.5)) / scale
 end
 
 local function filterFor(entry, strictness)
@@ -720,17 +736,21 @@ function trade.draw(state, screenW, screenH)
 		while theme.width(14, "UI", label) > textW and #label > 4 do
 			label = label:sub(1, -6) .. "..."
 		end
+		resolveByText(entry)
+		if unsearchable(entry) then
+			entry.checked, entry.impact = false, "not searchable on the trade site"
+		end
 		theme.text(leftX + 42, cy + 10, 14, "UI", entry.checked and "9DB0FF" or colors.faint, label)
 		local impactColor = entry.matters and ((entry.unmeasured or entry.impact:find("resistance")) and colors.warn or colors.bad) or colors.faint
 		theme.text(leftX + leftW - 14, cy + 10, 14, entry.matters and "UI BOLD" or "UI", impactColor, entry.impact, "RIGHT_X")
-		table.insert(buttons, { x = leftX, y = cy, w = leftW, h = rowH, onClick = function() entry.checked = not entry.checked end })
+		table.insert(buttons, { x = leftX, y = cy, w = leftW, h = rowH, onClick = function() entry.checked = not entry.checked and not unsearchable(entry) end })
 		-- Minimum value with its own -/+ (added after the row so they are hit first).
 		if entry.value and not entry.isOption and entry.checked then
 			local mx = leftX + leftW - 14 - impactW - minW
-			local step = math.max(1, math.floor(math.abs(entry.value) * 0.05 + 0.5))
+			local step = entry.value % 1 ~= 0 and 0.1 or math.max(1, math.floor(math.abs(entry.value) * 0.05 + 0.5))
 			local minimum = trade.minimum(entry, state.strictness)
 			local function adjust(delta)
-				return function() entry.minOverride = trade.minimum(entry, state.strictness) + delta end
+				return function() entry.minOverride = math.floor((trade.minimum(entry, state.strictness) + delta) * 10 + 0.5) / 10 end
 			end
 			for _, control in ipairs({ { mx, "-", adjust(-step) }, { mx + minW - 26, "+", adjust(step) } }) do
 				theme.box(control[1], cy + 9, 22, 20, colors.panel, "3D4B7A", 5)
