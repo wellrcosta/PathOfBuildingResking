@@ -1,8 +1,10 @@
--- Imports a Mobalytics PoE2 build guide. Its pages sit behind Cloudflare's browser check, so
--- the app can't download them: a pasted link opens in a small browser window (the
--- resking-browser helper, through ReadWebPage), where mobalytics.pageScript reads the guide's
--- build data. From Import / Export or "Compare with a guide", it becomes a PoB build like a Maxroll one: a loadout per build variant ("ACT 1"...),
--- the guide's text as notes. Names map through PoB's data (gems, bases, uniques, mods, tree).
+-- Imports a Mobalytics build guide (PoE1 or PoE2, the app's game). Its pages sit behind
+-- Cloudflare's browser check, so the app can't download them: a pasted link opens in a small
+-- browser window (the resking-browser helper, through ReadWebPage), where
+-- mobalytics.pageScript reads the guide's data. The guide's own Path of Building code is
+-- imported when it has one; PoE2 guides without one are converted into a PoB build like a
+-- Maxroll one (a loadout per build variant, names mapped through PoB's data). Either way the
+-- guide's text (overview, each widget's description, strengths...) goes in the notes.
 
 local dkjson = require("dkjson")
 local maxroll = require("reskin.maxroll")
@@ -26,11 +28,13 @@ local ATTRIBUTE_LISTS = { str = "strNodes", dex = "dexNodes", int = "intNodes" }
 
 -- Runs in the browser window on every page load (Cloudflare's check comes first) and posts the
 -- guide's build data once the page has it ({ pobReskin = "mobalytics", url, doc }).
-mobalytics.pageScript = [[(()=>{const find=(o,d)=>{if(!o||typeof o!=='object'||d>16)return null;if(o.data&&o.data.buildVariants)return o;for(const k in o){const r=find(o[k],d+1);if(r)return r}return null};const tick=()=>{try{const slug=location.pathname.split('/').filter(Boolean).pop();let root=window.__PRELOADED_STATE__;const qs=root&&root.poe2State&&root.poe2State.apollo&&root.poe2State.apollo.graphqlV2&&root.poe2State.apollo.graphqlV2.queries;if(qs)root=qs.find(q=>JSON.stringify(q.queryKey||'').includes(slug));const doc=find(root,0);if(doc){window.ipc.postMessage(JSON.stringify({pobReskin:'mobalytics',url:location.href,doc:doc}));return}}catch(e){}setTimeout(tick,500)};if(document.readyState==='loading')addEventListener('DOMContentLoaded',tick);else tick()})();]]
+mobalytics.pageScript = [[(()=>{const find=(o,d)=>{if(!o||typeof o!=='object'||d>16)return null;if(o.data&&o.data.buildVariants)return o;for(const k in o){const r=find(o[k],d+1);if(r)return r}return null};const tick=()=>{try{const slug=location.pathname.split('/').filter(Boolean).pop();let root=window.__PRELOADED_STATE__;const game=root&&(root.poe2State||root.poeState);const qs=game&&game.apollo&&game.apollo.graphqlV2&&game.apollo.graphqlV2.queries;if(qs)root=qs.find(q=>JSON.stringify(q.queryKey||'').includes(slug));const doc=find(root,0);if(doc){window.ipc.postMessage(JSON.stringify({pobReskin:'mobalytics',url:location.href,doc:doc}));return}}catch(e){}setTimeout(tick,500)};if(document.readyState==='loading')addEventListener('DOMContentLoaded',tick);else tick()})();]]
 
--- Whether text is a Mobalytics PoE2 build guide link.
+-- Whether text is a Mobalytics build guide link of this app's game.
+local LINK = names and "^%s*https?://mobalytics%.gg/poe%-2/builds/[%w%-]+" or "^%s*https?://mobalytics%.gg/poe/builds/[%w%-]+"
+
 function mobalytics.isLink(text)
-	return type(text) == "string" and text:match("^%s*https?://mobalytics%.gg/poe%-2/builds/[%w%-]+") ~= nil
+	return type(text) == "string" and text:match(LINK) ~= nil
 end
 
 -- Names, by Mobalytics slug ("multishot-ii", "quipolatls-soul-core-of-flow") ----------------
@@ -319,25 +323,39 @@ local function skillSetXml(index, variant, title)
 	return "<SkillSet " .. attributes({ { "id", index }, { "title", title } }) .. ">" .. table.concat(groups) .. "</SkillSet>"
 end
 
+local TEXT_TITLES = { strengths = "Strengths", weaknesses = "Weaknesses" }
+
+-- The rich texts of a guide block: its text, or a widget's description (equipment, skills,
+-- passive tree: where guides explain bandits, charges, curses...). Subtitles are boilerplate.
+local function blockTexts(block)
+	local blockData, keys = block.data or { }, { }
+	for key, value in pairs(blockData) do
+		if type(value) == "table" and type(value.value) == "table" and value.value.root and not key:match("^subTitle") then
+			table.insert(keys, key)
+		end
+	end
+	table.sort(keys)
+	local texts = { }
+	for _, key in ipairs(keys) do
+		table.insert(texts, { title = TEXT_TITLES[key] or blockData.title or "Notes", richText = blockData[key].value })
+	end
+	return texts
+end
+
 local function buildNotes(doc, url, titles, descriptions, variants)
 	local colors = maxroll.NOTE_COLORS
 	local sections = { colors.heading .. (doc.data.name or "Mobalytics build") .. colors.text .. "\nImported from " .. url }
+	local seen = { }
 	local function add(title, richText)
 		local section = maxroll.notesSection(title, richText)
-		if section then
+		if section and not seen[section] then
+			seen[section] = true
 			table.insert(sections, section)
 		end
 	end
 	for _, block in ipairs(doc.content or { }) do
-		local blockData = block.data or { }
-		if blockData.simplifiedContent and blockData.simplifiedContent.value then
-			add(blockData.title or "Notes", blockData.simplifiedContent.value)
-		end
-		if blockData.strengths and blockData.strengths.value then
-			add("Strengths", blockData.strengths.value)
-		end
-		if blockData.weaknesses and blockData.weaknesses.value then
-			add("Weaknesses", blockData.weaknesses.value)
+		for _, text in ipairs(blockTexts(block)) do
+			add(text.title, text.richText)
 		end
 	end
 	for _, variant in ipairs(variants) do
@@ -469,19 +487,38 @@ function mobalytics.buildXml(payload)
 end
 
 -- callback(xml, name, skipped) or callback(nil, error), like maxroll.fetch.
-function mobalytics.convert(text, callback)
-	if not names then
-		return callback(nil, "Mobalytics import is for Path of Exile 2 builds.")
+-- The guide's own Path of Building code, with the guide's text in front of its notes.
+local function fromPobCode(payload)
+	local doc = payload.doc
+	local code = doc.data and doc.data.pobCode
+	local xml = type(code) == "string" and code ~= "" and maxroll.decodeCode(code)
+	if not xml then
+		return nil
 	end
+	local variants = doc.data.buildVariants and doc.data.buildVariants.values or { }
+	local titles, descriptions = variantTitles(doc)
+	return maxroll.withGuideNotes(xml, buildNotes(doc, payload.url or "mobalytics.gg", titles, descriptions, variants))
+end
+
+function mobalytics.convert(text, callback)
 	local payload = dkjson.decode(text)
 	if type(payload) ~= "table" or not payload.doc then
 		return callback(nil, "The Mobalytics guide could not be read: no build data on the page.")
 	end
-	local ok, xml, err, skipped = pcall(mobalytics.buildXml, payload)
-	if not ok or not xml then
-		return callback(nil, "Could not convert the build: " .. tostring(ok and err or xml))
+	local name = payload.doc.data and payload.doc.data.name or "Mobalytics build"
+	-- The author's own PoB, when the guide has one; PoE2 guides without one are converted.
+	local ok, xml = pcall(fromPobCode, payload)
+	if ok and xml then
+		return callback(xml, name)
 	end
-	callback(xml, payload.doc.data and payload.doc.data.name or "Mobalytics build", skipped)
+	if not names then
+		return callback(nil, "This Mobalytics guide has no Path of Building code to import.")
+	end
+	local converted, result, err, skipped = pcall(mobalytics.buildXml, payload)
+	if not converted or not result then
+		return callback(nil, "Could not convert the build: " .. tostring(converted and err or result))
+	end
+	callback(result, name, skipped)
 end
 
 -- Opens the guide link in the browser window, then converts it; callback like convert's.

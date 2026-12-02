@@ -1,5 +1,6 @@
--- Imports a Maxroll PoE2 build from its link: a build guide (maxroll.gg/poe2/build-guides/...)
--- or a planner (maxroll.gg/poe2/planner/...). Many guides have no PoB export; their planner
+-- Imports a Maxroll build from its link. PoE1 guides (maxroll.gg/poe/build-guides/...) link a
+-- Path of Building code, downloaded as is, with the guide's text added to its notes. PoE2: a
+-- build guide (maxroll.gg/poe2/build-guides/...) or a planner (maxroll.gg/poe2/planner/...). Many guides have no PoB export; their planner
 -- page carries the whole build as JSON (window.__remixContext), which is turned into a PoB
 -- build: one tree, item set and skill set per stage of the guide ("Campaign", "Early
 -- Mapping"...: PoB shows them as loadouts), and the guide's notes as the build's notes.
@@ -23,9 +24,14 @@ local SLOTS = {
 -- Attribute passives: Maxroll's choice -> PoB's override list.
 local ATTRIBUTE_LISTS = { [0] = "strNodes", [1] = "dexNodes", [2] = "intNodes" }
 
--- The kind of link: "planner" or "guide" with its id / slug, or nil when it isn't Maxroll's.
+-- The kind of link: "planner", "guide" or "poe1guide" with its id / slug, or nil when it isn't
+-- Maxroll's (or is a PoE1 guide in the PoE2 app).
 function maxroll.parse(text)
 	text = tostring(text or ""):match("^%s*(.-)%s*$")
+	local poe1Guide = not names and text:match("^https?://maxroll%.gg/poe/build%-guides/([%w_%-]+)")
+	if poe1Guide then
+		return "poe1guide", poe1Guide
+	end
 	local planner = text:match("^https?://maxroll%.gg/poe2/planner/([%w_%-]+)")
 	if planner then
 		return "planner", planner
@@ -53,14 +59,44 @@ end
 -- Notes: Maxroll's rich text (Lexical) as PoB notes ---------------------------------------
 
 local NOTE_COLORS = { heading = "^xFFD066", name = "^xE8B76A", text = "^7" }
+local TITLE_LENGTH = 60
+local BOLD = 1
 
-local function noteText(node, out)
+-- A short paragraph all in bold is a sub-title ("Loot Filter"); a bold regex ("rint|mov") isn't.
+local function isBoldTitle(node)
+	local text = ""
+	for _, child in ipairs(node.children or { }) do
+		if child.type ~= "text" or (child.format or 0) % 2 ~= BOLD then
+			return false
+		end
+		text = text .. (child.text or "")
+	end
+	return #text <= TITLE_LENGTH and text:find("%a%s+%a") ~= nil and not text:find("|", 1, true)
+end
+
+local noteText
+
+-- A link's text, and its address when the text doesn't show it.
+local function linkText(node, out)
+	local first = #out + 1
+	for _, child in ipairs(node.children or { }) do
+		noteText(child, out)
+	end
+	if node.url and not table.concat(out, "", first):find(node.url, 1, true) then
+		table.insert(out, " (" .. node.url .. ")")
+	end
+end
+
+function noteText(node, out)
 	if type(node) ~= "table" then
 		return
 	end
 	local kind = node.type
 	if kind == "text" then
-		table.insert(out, node.text or "")
+		-- Mobalytics marks its sub-titles with a triangle the notes font doesn't have.
+		table.insert(out, (tostring(node.text or ""):gsub("▸%s*", "")))
+	elseif kind == "link" then
+		return linkText(node, out)
 	elseif kind == "embed" or kind == "static-data-widget" then
 		-- A named gem, item or passive (Maxroll "embed", Mobalytics "static-data-widget").
 		table.insert(out, NOTE_COLORS.name .. (node.text or node.label or "") .. NOTE_COLORS.text)
@@ -73,7 +109,7 @@ local function noteText(node, out)
 		end
 		table.insert(out, "\n")
 		return
-	elseif kind == "collapsible-title" or kind == "heading" then
+	elseif kind == "collapsible-title" or kind == "heading" or (kind == "paragraph" and isBoldTitle(node)) then
 		table.insert(out, "\n" .. NOTE_COLORS.heading)
 		for _, child in ipairs(node.children or { }) do
 			noteText(child, out)
@@ -434,12 +470,76 @@ local function fetchPlanner(id, callback)
 	end)
 end
 
+-- A Path of Building code (as PoB exports it) as the build's XML, or nil.
+function maxroll.decodeCode(code)
+	local packed = tostring(code or ""):gsub("%s", ""):gsub("-", "+"):gsub("_", "/")
+	local ok, xml = pcall(Inflate, common.base64.decode(packed))
+	return ok and type(xml) == "string" and xml:find("<PathOfBuilding") and xml or nil
+end
+
+-- The build's notes: the guide's text first, then what the author wrote in the build's PoB.
+function maxroll.withGuideNotes(xml, guideNotes)
+	local first, last, authorNotes = xml:find("<Notes>(.-)</Notes>")
+	local notes = escape(guideNotes)
+	if authorNotes and authorNotes:match("%S") then
+		notes = notes .. "\n\n" .. escape(NOTE_COLORS.heading .. "From the guide's Path of Building" .. NOTE_COLORS.text) .. "\n" .. authorNotes
+	end
+	if not first then
+		first = xml:find("</PathOfBuilding%d?>%s*$")
+		if not first then
+			return xml
+		end
+		last = first - 1
+	end
+	return xml:sub(1, first - 1) .. "<Notes>" .. notes .. "</Notes>" .. xml:sub(last + 1)
+end
+
+-- The guide's planner (its stages and notes), embedded in a guide page.
+local function guideProfile(html)
+	local context = remixContext(html)
+	local branch = context and context.state and context.state.loaderData and context.state.loaderData["branch-posts"]
+	for _, block in ipairs(branch and branch.post and branch.post.gutenbergBlock or { }) do
+		if block.plannerProfile then
+			local data = block.plannerProfile.data
+			return block.plannerProfile, type(data) == "string" and dkjson.decode(data) or data
+		end
+	end
+end
+
+-- A PoE1 guide: the PoB its planner links (or its "Open In PoB" button), as is, with the
+-- guide's intro, summary, FAQ and stage notes in front of the build's own notes.
+local function fetchPoe1Guide(id, callback)
+	local guideUrl = "https://maxroll.gg/poe/build-guides/" .. id
+	launch:DownloadPage(guideUrl, function(response, errMsg)
+		local html = not errMsg and response and response.body
+		local profile, data = guideProfile(html)
+		local link = type(data) == "table" and data.pobLinks and data.pobLinks[1]
+		local pobId = link and link.link or html and html:match('href="/poe/pob/([%w_%-]+)"')
+		if not pobId then
+			return callback(nil, "This guide has no Path of Building link (" .. tostring(errMsg or "none on the page") .. ").")
+		end
+		launch:DownloadPage("https://maxroll.gg/poe/api/pob/" .. pobId, function(pobResponse, pobErr)
+			local xml = not pobErr and pobResponse and maxroll.decodeCode(pobResponse.body)
+			if not xml then
+				return callback(nil, "Could not download the guide's Path of Building (" .. tostring(pobErr or "unreadable code") .. ").")
+			end
+			if type(data) == "table" then
+				xml = maxroll.withGuideNotes(xml, buildNotes(profile, data, guideUrl))
+			end
+			callback(xml, profile and profile.name or "Maxroll build")
+		end)
+	end)
+end
+
 -- Downloads the build behind a Maxroll link; callback(xml, name) or callback(nil, error).
 function maxroll.fetch(text, callback)
+	local kind, id = maxroll.parse(text)
+	if kind == "poe1guide" then
+		return fetchPoe1Guide(id, callback)
+	end
 	if not names then
 		return callback(nil, "Maxroll import is for Path of Exile 2 builds.")
 	end
-	local kind, id = maxroll.parse(text)
 	local function fromPlanner(plannerId, guideUrl)
 		fetchPlanner(plannerId, function(planner, plannerData, url)
 			if not planner then

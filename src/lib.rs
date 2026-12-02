@@ -693,11 +693,17 @@ mod tests {
             assert(fill("Adds (10-15) to (30-40) Fire Damage", { 35, 12 }) == "Adds 12 to 35 Fire Damage")
             -- No roll fits: the middle of the range.
             assert(fill("(20-30)% increased Spell Damage", {}) == "25% increased Spell Damage")
-            -- Mobalytics guide links are recognised; a build code or another game's link isn't.
+            -- Without GetGame the modules act as in the PoE1 app: PoE1 guide links only.
+            assert(select(2, maxroll.parse("https://maxroll.gg/poe/build-guides/carrion-golems")) == "carrion-golems")
+            assert(maxroll.parse("https://maxroll.gg/poe/pob/lz4pi0lj") == nil)
             local mobalytics = require("reskin.mobalytics")
-            assert(mobalytics.isLink(" https://mobalytics.gg/poe-2/builds/deadrabbit-grenades-gemling-league-starter "))
-            assert(not mobalytics.isLink("https://mobalytics.gg/poe/builds/some-build"))
+            assert(mobalytics.isLink(" https://mobalytics.gg/poe/builds/winter-orb-occultist-witch "))
+            assert(not mobalytics.isLink("https://mobalytics.gg/poe-2/builds/deadrabbit-grenades-gemling-league-starter"))
             assert(not mobalytics.isLink("eNrtPWlz2ziyn0e"))
+            -- The guide's text goes before the author's notes, or in a new Notes element.
+            local withNotes = maxroll.withGuideNotes("<PathOfBuilding><Notes>mine</Notes></PathOfBuilding>", "guide & more")
+            assert(withNotes:find("<Notes>guide &amp; more\n\n", 1, true) and withNotes:find("\nmine</Notes>", 1, true), withNotes)
+            assert(maxroll.withGuideNotes("<PathOfBuilding2></PathOfBuilding2>", "g") == "<PathOfBuilding2><Notes>g</Notes></PathOfBuilding2>")
             "#,
         )
         .exec()
