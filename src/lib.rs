@@ -218,6 +218,12 @@ fn handle_input(lua: &Lua, collector: &mut InputCollector) {
                 lua.app_data_mut::<Host>().expect("host").held_keys.remove(&key);
                 dispatch(lua, "OnKeyUp", key);
             }
+            InputEvent::FocusLost => {
+                let held = std::mem::take(&mut lua.app_data_mut::<Host>().expect("host").held_keys);
+                for key in held {
+                    dispatch(lua, "OnKeyUp", key);
+                }
+            }
             InputEvent::Char(ch) => {
                 dispatch(lua, "OnChar", ch);
             }

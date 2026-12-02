@@ -11,6 +11,9 @@ pub enum InputEvent {
     KeyDown { key: String, double_click: bool },
     KeyUp(String),
     Char(String),
+    /// The window lost focus: keys held then are released without a key up event (Alt+Tab
+    /// left ALT held, and PoE2's tree then turned the wheel into weapon set switching).
+    FocusLost,
 }
 
 #[derive(Default)]
@@ -85,6 +88,11 @@ impl EventHandler for InputCollector {
         if let Some(key) = key_name(keycode) {
             self.events.push(InputEvent::KeyUp(key));
         }
+    }
+
+    // miniquad sends this when the window loses focus (Windows, X11, macOS).
+    fn window_minimized_event(&mut self) {
+        self.events.push(InputEvent::FocusLost);
     }
 }
 
