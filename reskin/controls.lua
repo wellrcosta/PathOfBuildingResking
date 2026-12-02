@@ -80,39 +80,85 @@ local function dropDownStyle(dropDown)
 	return BUTTON_STYLES.normal
 end
 
--- PoB's DropDownControl:Draw (different in PoE1 and PoE2) runs as is; only its two body
--- rectangles (border and fill) are skipped, replaced by a rounded box in the button style, and
--- the open list's white border takes the hover border color. The list, arrow and text keep
--- PoB's drawing, recolored by style.lua.
+-- Runs PoB's Draw for a control whose body is two rectangles (border, then fill inset by 1):
+-- those two are skipped and a rounded box in `style` is drawn instead. `onRect` sees every
+-- other untextured rectangle first (true = handled).
+local function drawWithRoundedBody(self, originalDraw, style, onRect, ...)
+	local x, y = self:GetPos()
+	local width, height = self:GetSize()
+	theme.box(x, y, width, height, style.fill, style.border, math.min(5, height / 4))
+	local drawImage = DrawImage
+	DrawImage = function(handle, left, top, w, h, ...)
+		if handle == nil then
+			local isBorder = left == x and top == y and w == width and h == height
+			local isFill = left == x + 1 and top == y + 1 and w == width - 2 and h == height - 2
+			if isBorder or isFill or (onRect and onRect(left, top, w, h)) then
+				return
+			end
+		end
+		return drawImage(handle, left, top, w, h, ...)
+	end
+	local ok, result = pcall(originalDraw, self, ...)
+	DrawImage = drawImage
+	if not ok then
+		error(result, 0)
+	end
+	return result
+end
+
+-- PoB's DropDownControl:Draw (different in PoE1 and PoE2) runs as is in a rounded box in the
+-- button style; the open list's white border takes the hover border color. The list, arrow
+-- and text keep PoB's drawing, recolored by style.lua.
 local function wrapDropDownDraw(originalDraw)
 	return function(self, viewPort, noTooltip)
 		if self.otherDragSource then
 			return originalDraw(self, viewPort, noTooltip)
 		end
-		local x, y = self:GetPos()
-		local width, height = self:GetSize()
-		local style = dropDownStyle(self)
-		theme.box(x, y, width, height, style.fill, style.border, math.min(5, height / 4))
-		local drawImage = DrawImage
-		DrawImage = function(handle, left, top, w, h, ...)
-			local isBorder = left == x and top == y and w == width and h == height
-			local isFill = left == x + 1 and top == y + 1 and w == width - 2 and h == height - 2
-			if handle == nil and (isBorder or isFill) then
-				return
-			end
-			local isListBorder = handle == nil and left == x and w == self.droppedWidth and h == self.dropHeight + 4
-			if isListBorder then
+		return drawWithRoundedBody(self, originalDraw, dropDownStyle(self), function(left, _, w, h)
+			if left == self:GetPos() and w == self.droppedWidth and h == self.dropHeight + 4 then
 				theme.fill(BUTTON_STYLES.hover.border)
 			end
-			return drawImage(handle, left, top, w, h, ...)
-		end
-		local ok, result = pcall(originalDraw, self, viewPort, noTooltip)
-		DrawImage = drawImage
-		if not ok then
-			error(result, 0)
-		end
-		return result
+		end, viewPort, noTooltip)
 	end
+end
+
+-- Text fields and lists: a dark well with the button border; brighter on hover or focus.
+-- A field's own border color (PoB's borderFunc: a validation hint) is kept.
+local FIELD_STYLES = {
+	disabled = { fill = "0F1530", border = "2B3760" },
+	normal = { fill = "0F1530", border = "3D4B7A" },
+	active = { fill = "141C3C", border = "7C8CFF" },
+}
+
+local function fieldStyle(control)
+	if not control:IsEnabled() then
+		return FIELD_STYLES.disabled
+	end
+	local style = (control.hasFocus or control:IsMouseOver()) and FIELD_STYLES.active or FIELD_STYLES.normal
+	if control.borderFunc and not control.hasFocus then
+		local r, g, b = control.borderFunc()
+		style = { fill = style.fill, border = string.format("%02X%02X%02X", r * 255, g * 255, b * 255) }
+	end
+	return style
+end
+
+local function wrapFieldDraw(originalDraw)
+	return function(self, viewPort, ...)
+		return drawWithRoundedBody(self, originalDraw, fieldStyle(self), nil, viewPort, ...)
+	end
+end
+
+-- PoB's settings groups (Assumptions): a card with its title on the top edge.
+local function drawSection(self)
+	local x, y = self:GetPos()
+	local width, height = self:GetSize()
+	local label = self:GetProperty("label")
+	SetDrawLayer(nil, -10)
+	theme.box(x, y, width, height, colors.panel, colors.line, 8)
+	SetDrawLayer(nil, 0)
+	local labelWidth = DrawStringWidth(14, "UI BOLD", label)
+	theme.box(x + 8, y - 9, labelWidth + 14, 18, colors.tile, colors.line, 6)
+	theme.text(x + 15, y - 7, 14, "UI BOLD", colors.text, label)
 end
 
 function controls.apply()
@@ -121,6 +167,13 @@ function controls.apply()
 	buttonClass.Draw = drawButton
 	local dropDownClass = getmetatable(theme.newControl("DropDownControl", nil, { 0, 0, 10, 10 }, { }, function() end))
 	dropDownClass.Draw = wrapDropDownDraw(dropDownClass.Draw)
+	local editClass = getmetatable(theme.newControl("EditControl", nil, { 0, 0, 10, 10 }))
+	editClass.Draw = wrapFieldDraw(editClass.Draw)
+	local listClass = getmetatable(theme.newControl("ListControl", nil, { 0, 0, 10, 10 }, 16, "VERTICAL", false, { }))
+	listClass.Draw = wrapFieldDraw(listClass.Draw)
+	local checkClass = getmetatable(theme.newControl("CheckBoxControl", nil, { 0, 0, 18 }, "", function() end))
+	checkClass.Draw = wrapFieldDraw(checkClass.Draw)
+	getmetatable(theme.newControl("SectionControl", nil, { 0, 0, 10, 10 }, "")).Draw = drawSection
 end
 
 return controls

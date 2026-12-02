@@ -111,7 +111,8 @@ function loadouts.drawButton(build, x, y, w, h)
 	local hovered = clicks:hovered(x, y, w, h)
 	theme.box(x, y, w, h, (hovered or state.open) and colors.track or colors.tile, state.open and colors.accent or "3D4B7A", 6)
 	local label = (exact and "" or "Tree: ") .. name
-	ui.fitted(x + 8, y + 3, 14, "UI", colors.text, label, w - 30)
+	-- The text of PoB's dropdowns beside it (height - 4, "VAR").
+	ui.fitted(x + 4, y + 2, h - 4, "VAR", colors.text, label, w - 30)
 	-- A down triangle, as on the dropdowns next to it.
 	local ax, ay = x + w - 18, y + h / 2 - 3
 	theme.fill(colors.muted)

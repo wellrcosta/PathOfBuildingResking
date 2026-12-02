@@ -153,6 +153,13 @@ function shell.installChromeFilter()
 				return
 			end
 		end
+		-- Builds list: the app controls' box becomes a reskin card (the inner fill is skipped).
+		if handle == nil and main.mode == "LIST" and x == 0 and (h == 58 or h == 54) and y + h == main.screenH then
+			if w == 312 then
+				theme.box(-8, y - 4, w + 8, h + 12, colors.panel, colors.line, 10)
+			end
+			return
+		end
 		return rawDrawImage(handle, x, y, w, h, ...)
 	end
 	function DrawString(left, top, align, height, font, text)
@@ -260,6 +267,24 @@ local function layoutTopBar(build)
 	for _, name in ipairs({ "ascendDrop", "secondaryAscendDrop", "buildLoadouts", "levelScalingButton", "characterLevel" }) do
 		if c[name] then
 			c[name].height = rowH
+		end
+	end
+	-- Wide enough for the longest name in the list ("Gemling Legionnaire" was cut).
+	for _, name in ipairs({ "classDrop", "ascendDrop", "secondaryAscendDrop" }) do
+		local drop = c[name]
+		if drop then
+			-- PoB reads `width` as a number; the list changes with the class, so it is sized
+			-- again before each draw.
+			local minWidth, classDraw = drop.width, drop.Draw
+			drop.Draw = function(self, ...)
+				local widest = minWidth
+				for _, entry in ipairs(self.list or { }) do
+					local label = type(entry) == "table" and entry.label or entry
+					widest = math.max(widest, DrawStringWidth(rowH - 4, "VAR", tostring(label or "")) + 30)
+				end
+				self.width = widest
+				return classDraw(self, ...)
+			end
 		end
 	end
 	-- PoB's loadout dropdown only lists fully matching loadouts: the reskin's picker takes

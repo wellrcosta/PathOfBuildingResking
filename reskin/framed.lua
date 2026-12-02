@@ -1,5 +1,6 @@
--- Notes and Party keep PoB's own screen (an editor, and pasting other players' codes), inside
--- the reskin's frame: a header that says what the tab is for, and some room around it.
+-- Notes, Party and Side by side keep PoB's own screen (an editor, pasting other players' codes,
+-- another build next to yours), inside the reskin's frame: a header that says what the tab is
+-- for, and some room around it. Party's controls also sit on a card.
 
 local theme = require("reskin.theme")
 local notes = require("reskin.notes")
@@ -18,10 +19,15 @@ local HEADERS = {
 	PARTY = {
 		title = "Party",
 		text = "Count the auras, warcries, curses and buffs of the people you play with: paste their build code (exported with \"Export Support\" on) and import it. What you import counts towards your numbers.",
+		card = true,
+	},
+	COMPARE = {
+		title = "Side by side",
+		text = "Another build next to yours, line by line: import it (a build code or link, or one of your saved builds), then look through its tree, skills, items and numbers.",
 	},
 }
 
-local TAB_FIELDS = { NOTES = "notesTab", PARTY = "partyTab" }
+local TAB_FIELDS = { NOTES = "notesTab", PARTY = "partyTab", COMPARE = "compareTab" }
 
 local NOTES_TOOLBAR = 44
 
@@ -63,6 +69,12 @@ function framed.draw(view, viewport)
 		if index <= 2 then
 			theme.text(viewport.x + PAD, viewport.y + 48 + (index - 1) * 19, 14, "UI", colors.muted, line)
 		end
+	end
+	if header.card then
+		-- Under PoB's controls (drawn on layer 0, sublayer 0).
+		SetDrawLayer(0, -1)
+		local area = framed.contentArea(viewport)
+		theme.box(area.x - 12, area.y - 12, area.width + 24, area.height + 24, colors.panel, colors.line, 12)
 	end
 	SetDrawLayer(5, 0)
 end
