@@ -22,6 +22,7 @@ local MATTERS = 0.02 -- a mod "matters" when losing it costs at least 2% damage 
 local MAX_LEAGUES = 4
 
 local leagues = { list = nil, loading = false }
+local statIndex = { loading = false }
 
 local function urlEncode(text)
 	return (text:gsub("[^%w%-%.%_%~]", function(c) return string.format("%%%02X", c:byte()) end))
@@ -141,16 +142,60 @@ local function largestLinkGroup(item)
 	return largest
 end
 
+-- Lines PoB has no trade id for (charm mods PoB doesn't support...): found by their text in
+-- the trade site's own stat list, once it has loaded. Numbers become "#".
+local function resolveByText(entry)
+	if #entry.tradeIds > 0 or not statIndex.byText then
+		return
+	end
+	local values = { }
+	local text = StripEscapes(entry.formattedLines[1]):gsub("%d+%.?%d*", function(number)
+		table.insert(values, tonumber(number))
+		return "#"
+	end)
+	local stat = trade.stat(entry.type, text)
+	if stat then
+		entry.tradeIds = { stat.id }
+		entry.value = #values > 0 and math.floor((values[1] + values[#values]) / 2) or nil
+	end
+end
+
+-- The text PoB's trade entries carry for each line PoB can't read ("Not supported in PoB yet").
+local function unsupportedTexts(item)
+	local texts = { }
+	for _, source in ipairs(MOD_SOURCES) do
+		for _, modLine in ipairs(item[source.field] or { }) do
+			if modLine.extra then
+				local copy = copyTable(modLine)
+				copy.extra = nil
+				texts[itemLib.formatModLine(copy) or ""] = true
+			end
+		end
+	end
+	return texts
+end
+
 function trade.open(build, slotName, item)
 	trade.fetchLeagues()
+	trade.fetchStats()
 	local isUnique = item.rarity == "UNIQUE" or item.rarity == "RELIC"
-	local entries = { }
+	local unsupported = unsupportedTexts(item)
+	local entries, unmeasured = { }, { }
 	for _, entry in ipairs(buySimilar.addModEntries(item, modSources(item))) do
-		if #entry.tradeIds > 0 then
+		resolveByText(entry)
+		if unsupported[entry.formattedLines[1]] or #entry.tradeIds == 0 then
+			-- PoB can't weigh it (some charm lines...), so it is the player's call: listed first
+			-- and searched for.
+			entry.impact, entry.weight, entry.matters, entry.checked, entry.unmeasured = "PoB doesn't calculate it", 0, true, true, true
+			table.insert(unmeasured, entry)
+		else
 			table.insert(entries, entry)
 		end
 	end
 	measure(build, slotName, item, entries)
+	for index, entry in ipairs(unmeasured) do
+		table.insert(entries, index, entry)
+	end
 	local category, categoryLabel = tradeHelpers.getTradeCategory(slotName, item)
 	local bases = { { label = item.baseName, exact = true } }
 	if isUnique then
@@ -259,7 +304,8 @@ function trade.query(state)
 		filters.socket_filters = { filters = { links = { min = state.links } } }
 	end
 	for _, entry in ipairs(state.entries) do
-		if entry.checked then
+		resolveByText(entry)
+		if entry.checked and #entry.tradeIds > 0 then
 			if #entry.tradeIds == 1 then
 				table.insert(query.stats[1].filters, filterFor(entry, state.strictness))
 			else
@@ -282,7 +328,6 @@ function trade.leagueList()
 end
 
 -- The trade site's stat list, indexed by text ("Adds # Passive Skills"), fetched once.
-local statIndex = { loading = false }
 
 function trade.fetchStats()
 	if statIndex.byText or statIndex.loading then
@@ -676,7 +721,7 @@ function trade.draw(state, screenW, screenH)
 			label = label:sub(1, -6) .. "..."
 		end
 		theme.text(leftX + 42, cy + 10, 14, "UI", entry.checked and "9DB0FF" or colors.faint, label)
-		local impactColor = entry.matters and (entry.impact:find("resistance") and colors.warn or colors.bad) or colors.faint
+		local impactColor = entry.matters and ((entry.unmeasured or entry.impact:find("resistance")) and colors.warn or colors.bad) or colors.faint
 		theme.text(leftX + leftW - 14, cy + 10, 14, entry.matters and "UI BOLD" or "UI", impactColor, entry.impact, "RIGHT_X")
 		table.insert(buttons, { x = leftX, y = cy, w = leftW, h = rowH, onClick = function() entry.checked = not entry.checked end })
 		-- Minimum value with its own -/+ (added after the row so they are hit first).
