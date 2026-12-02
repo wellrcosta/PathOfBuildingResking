@@ -351,7 +351,8 @@ end
 -- Searches, then fetches the cheapest listings. Sets state.prices = { total, list, url } or
 -- state.prices = { error }.
 function trade.checkPrices(state)
-	state.prices = { loading = true }
+	local queryJson = dkjson.encode(trade.query(state))
+	state.prices = { loading = true, queryJson = queryJson }
 	trade.search(state, function(url, err, data)
 		if not url then
 			state.prices = { error = "Search failed: " .. tostring(err) }
@@ -362,7 +363,7 @@ function trade.checkPrices(state)
 			table.insert(hashes, data.result[index])
 		end
 		if #hashes == 0 then
-			state.prices = { total = 0, list = { }, url = url }
+			state.prices = { total = 0, list = { }, url = url, queryJson = queryJson }
 			return
 		end
 		local game = IS_POE2 and "trade2" or "trade"
@@ -381,18 +382,117 @@ function trade.checkPrices(state)
 				items[index] = listing.item or { }
 				raws[index] = texts[listing.id]
 			end
-			state.prices = { total = data.total or #list, list = list, items = items, raws = raws, impacts = { }, url = url }
+			state.prices = { total = data.total or #list, list = list, items = items, raws = raws, impacts = { }, url = url, queryJson = queryJson }
 		end)
 	end)
 end
 
+-- Currency-like items (PoE2 runes, soul cores...) are sold on the bulk exchange, not as items:
+-- their exchange ids come from the trade site's static data, fetched once.
+local exchangeIds = { }
+
+local function withExchangeId(name, callback)
+	if exchangeIds.byName then
+		return callback(exchangeIds.byName[name])
+	end
+	local game = IS_POE2 and "trade2" or "trade"
+	launch:DownloadPage("https://www.pathofexile.com/api/" .. game .. "/data/static", function(response, errMsg)
+		local data = not errMsg and response and dkjson.decode(response.body)
+		if data and data.result then
+			exchangeIds.byName = { }
+			for _, category in ipairs(data.result) do
+				for _, entry in ipairs(category.entries or { }) do
+					if entry.text and entry.id then
+						exchangeIds.byName[entry.text] = entry.id
+					end
+				end
+			end
+		end
+		callback(exchangeIds.byName and exchangeIds.byName[name])
+	end)
+end
+
+local EXCHANGE_PAY_WITH = { "exalted", "divine", "chaos" }
+
+local function exchangeSearch(state, id, status, callback)
+	local game = IS_POE2 and "trade2" or "trade"
+	local realmPath = IS_POE2 and "/poe2" or ""
+	local league = urlEncode(trade.league(state)):gsub("%%20", "+")
+	local api = "https://www.pathofexile.com/api/" .. game .. "/exchange" .. realmPath .. "/" .. league
+	local query = { query = { status = { option = status }, have = EXCHANGE_PAY_WITH, want = { id } }, sort = { have = "asc" }, engine = "new" }
+	launch:DownloadPage(api, function(response, errMsg)
+		local data = response and response.body and dkjson.decode(response.body)
+		local url = "https://www.pathofexile.com/" .. game .. "/exchange" .. realmPath .. "/" .. league .. (data and data.id and ("/" .. data.id) or "")
+		callback(data, errMsg, url, response and response.body or "")
+	end, { header = "Content-Type: application/json", body = dkjson.encode(query) })
+end
+
+-- Prices on the bulk exchange for `state.want` (an item name), cheapest first, one item each.
+-- Sellers online first; with none, offline ones (state.prices.offline). Sets state.prices as
+-- trade.checkPrices does.
+function trade.exchangePrices(state)
+	state.prices = { loading = true }
+	withExchangeId(state.want, function(id)
+		if not id then
+			state.prices = { error = "Not on the trade site's exchange." }
+			return
+		end
+		local function search(status)
+			exchangeSearch(state, id, status, function(data, errMsg, url, body)
+				local results = data and data.result
+				if not results then
+					state.prices = { error = "Search failed: " .. tostring(data and data.error and data.error.message or errMsg), url = url }
+					return
+				end
+				if next(results) == nil and status == "online" then
+					return search("any")
+				end
+				-- The site sorts by value across currencies, as the keys' order in its JSON object
+				-- (lost when decoded): read back from the text.
+				local offers, order, seen = { }, { }, { }
+				for key in body:gmatch('"(%x+)":{"id":"') do
+					if results[key] and not seen[key] then
+						seen[key] = true
+						table.insert(order, key)
+					end
+				end
+				for _, key in ipairs(order) do
+					local entry = results[key]
+					for _, offer in ipairs(entry.listing and entry.listing.offers or { }) do
+						local pay, get = offer.exchange, offer.item
+						if pay and get and (get.amount or 0) > 0 then
+							table.insert(offers, { amount = pay.amount / get.amount, currency = pay.currency })
+						end
+					end
+				end
+				local list = { }
+				for _, offer in ipairs(offers) do
+					table.insert(list, formatPrice(offer))
+				end
+				state.prices = { total = data.total or #list, list = list, url = url, offline = status ~= "online" }
+			end)
+		end
+		search("online")
+	end)
+end
+
+-- A link that carries the query itself (?q=), so the site opens it without the search API.
+-- Not PoB's gzipped-path link: the site rejects those (see trade.search).
 function trade.url(state)
 	local json = dkjson.encode(trade.query(state))
 	local league = urlEncode(trade.league(state)):gsub("%%20", "+")
-	if IS_POE2 then
-		return "https://www.pathofexile.com/trade2/search/poe2/" .. league .. "?q=" .. urlEncode(json)
+	local path = IS_POE2 and "trade2/search/poe2/" or "trade/search/"
+	return "https://www.pathofexile.com/" .. path .. league .. "?q=" .. urlEncode(json)
+end
+
+-- The search's link for Open / Copy, right away: the one Check prices got (same query), else
+-- the ?q= link. No API call, so a slow or rate-limited API never leaves you without a link.
+function trade.link(state, callback)
+	local prices = state.prices
+	if prices and prices.url and prices.queryJson == dkjson.encode(trade.query(state)) then
+		return callback(prices.url)
 	end
-	return "https://www.pathofexile.com/trade/search/" .. league .. "/" .. tradeHelpers.B64GzipEncode(json)
+	callback(trade.url(state))
 end
 
 -- Drawing ------------------------------------------------------------------------------------
@@ -656,25 +756,17 @@ function trade.draw(state, screenW, screenH)
 	cy = cy + 52
 	local halfW = (cardW - 10) / 2
 	local function openSite()
-		state.message = "Searching..."
-		trade.search(state, function(url, err)
-			if not url then
-				state.message = "Search failed: " .. tostring(err)
-				return
-			end
+		state.message = "Opening..."
+		trade.link(state, function(url)
 			local openErr = OpenURL(url)
 			state.message = openErr and ("Could not open the browser: " .. openErr) or "Opened in your browser."
 		end)
 	end
 	local function copyLink()
-		state.message = "Searching..."
-		trade.search(state, function(url, err)
-			if url then
-				Copy(url)
-				state.message = "Search link copied."
-			else
-				state.message = "Search failed: " .. tostring(err)
-			end
+		state.message = "Copying..."
+		trade.link(state, function(url)
+			Copy(url)
+			state.message = "Search link copied."
 		end)
 	end
 	for index, action in ipairs({ { "Open on the trade site", openSite }, { "Copy link", copyLink } }) do

@@ -83,7 +83,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 31] = [
+const RESKIN_MODULES: [(&str, &str); 35] = [
     ("reskin.theme", include_str!("../reskin/theme.lua")),
     ("reskin.guide", include_str!("../reskin/guide.lua")),
     ("reskin.assumptions", include_str!("../reskin/assumptions.lua")),
@@ -115,6 +115,10 @@ const RESKIN_MODULES: [(&str, &str); 31] = [
     ("reskin.focus", include_str!("../reskin/focus.lua")),
     ("reskin.guide_compare", include_str!("../reskin/guide_compare.lua")),
     ("reskin.notes", include_str!("../reskin/notes.lua")),
+    ("reskin.art", include_str!("../reskin/art.lua")),
+    ("reskin.runes", include_str!("../reskin/runes.lua")),
+    ("reskin.art_poe1", include_str!("../reskin/art_poe1.lua")),
+    ("reskin.art_poe2", include_str!("../reskin/art_poe2.lua")),
 ];
 const RESKIN_INIT: &str = include_str!("../reskin/init.lua");
 
@@ -656,7 +660,7 @@ mod tests {
             assert(q.stats[1].filters[1].value.min == 120)
             assert(trade.minimum(state.entries[1], 80) == 120 and trade.minimum(state.entries[4], 50) == 20)
             assert(trade.minimum({ value = 2 }, 80) == 2 and trade.minimum({ value = -10 }, 80) == -8)
-            assert(trade.url(state):match("^https://www%.pathofexile%.com/trade/search/Standard/GZ%d+$"), trade.url(state))
+            assert(trade.url(state):match("^https://www%.pathofexile%.com/trade/search/Standard%?q=%%7B%%22query%%22"), trade.url(state))
             "#,
         )
         .exec()

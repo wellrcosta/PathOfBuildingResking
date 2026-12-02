@@ -541,11 +541,11 @@ local function drawSearchPanel(build, entry, query, missing, summary, x, y, widt
 	ui.button(clicks, cx, cy, "Check prices here", true, function() trade.checkPrices(tradeState) end)
 	cy = cy + 44
 	ui.button(clicks, cx, cy, "Open on the trade site", false, function()
-		trade.search(tradeState, function(url) if url then OpenURL(url) end end)
+		trade.link(tradeState, OpenURL)
 	end)
 	cy = cy + 44
 	ui.button(clicks, cx, cy, "Copy link", false, function()
-		trade.search(tradeState, function(url) if url then Copy(url) end end)
+		trade.link(tradeState, Copy)
 	end)
 	cy = cy + 56
 	drawPrices(tradeState, cx, cy, inner, describe, try)

@@ -1,5 +1,5 @@
--- The Items tab: equipped gear as cards (what each item is worth to the build), the selected
--- item's details with what you lose without it, and quick swaps with your other items.
+-- The Items tab: equipped gear laid out like the game's inventory (what each item is worth to the
+-- build), the selected item's details with what you lose without it, and quick swaps with your other items.
 -- PoB's full item tools (paste, craft, unique and rare lists, the item editor) are one click
 -- away: they open PoB's own Items screen, with a bar to come back.
 
@@ -9,6 +9,8 @@ local trial = require("reskin.trial")
 local jewelPreview = require("reskin.jewel_preview")
 local jewels = require("reskin.jewels")
 local focus = require("reskin.focus")
+local art = require("reskin.art")
+local runes = require("reskin.runes")
 local colors = theme.colors
 
 local items = { }
@@ -289,8 +291,11 @@ end
 
 local function drawIcon(slot, item, x, y, size)
 	theme.rect(x, y, size, size, "0E1428", 8)
-	local icon = iconFor(slot, item)
-	if icon then
+	local image = art.image(item)
+	local icon = not image and iconFor(slot, item)
+	if image then
+		art.draw(image, x + 2, y + 2, size - 4, size - 4)
+	elseif icon then
 		SetDrawColor(1, 1, 1, item and 1 or 0.35)
 		DrawImage(icon, x + 2, y + 2, size - 4, size - 4)
 	elseif item then
@@ -373,6 +378,167 @@ local function drawCardGrid(itemsTab, title, slots, x, y, width, columns, height
 	end
 	local rows = math.ceil(#slots / columns)
 	return y + rows * (height + GAP) + 16
+end
+
+-- Paper doll ----------------------------------------------------------------------------------
+-- Gear laid out like the game's inventory, on an 8 x 6 grid of cells: { column, row, width,
+-- height }. Flasks and charms go on a row below it.
+local DOLL_AREAS = {
+	["Weapon 1"] = { 0, 0, 2, 4 },
+	Helmet = { 3, 0, 2, 2 },
+	["Weapon 2"] = { 6, 0, 2, 4 },
+	["Ring 3"] = { 2, 2, 1, 1 },
+	["Body Armour"] = { 3, 2, 2, 3 },
+	Amulet = { 5, 2, 1, 1 },
+	["Ring 1"] = { 2, 3, 1, 1 },
+	["Ring 2"] = { 5, 3, 1, 1 },
+	Gloves = { 1, 4, 2, 2 },
+	Belt = { 3, 5, 2, 1 },
+	Boots = { 5, 4, 2, 2 },
+}
+local DOLL_COLUMNS, DOLL_ROWS = 8, 6
+local DOLL_GAP = 8
+local DOLL_MAX_CELL = 68
+
+local function dollArea(slot)
+	return DOLL_AREAS[(slot.slotName:gsub(" Swap$", ""))]
+end
+
+-- PoE2: the runes and soul cores in the item, down its right edge (as the game shows sockets).
+local function drawSlotRunes(item, x, y, w, h)
+	local count = item.itemSocketCount or 0
+	if count == 0 or not item.runes then
+		return
+	end
+	local size = math.min(22, (h - 28) / count - 2)
+	local rx, ry = x + w - size - 4, y + 24
+	for index = 1, count do
+		local name = item.runes[index]
+		theme.box(rx, ry, size, size, "0B1020", colors.line, size / 2)
+		local image = name and name ~= "None" and art.rune(name)
+		if image then
+			art.draw(image, rx + 1, ry + 1, size - 2, size - 2)
+		end
+		ry = ry + size + 2
+	end
+end
+
+-- One inventory slot: the item's rarity on its border, PoB's slot icon, and on the bigger
+-- slots its name and what it is worth to the build. Hover shows the full item.
+local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
+	local item = itemsTab.items[slot.selItemId]
+	local selected = state.selected == slot.slotName
+	local isHovered = hovered(x, y, w, h)
+	local rarity = item and (RARITY_COLORS[item.rarity] or colors.text)
+	local border = selected and colors.accent or rarity or colors.line
+	if selected then
+		theme.rect(x - 2, y - 2, w + 4, h + 4, colors.accent, 8)
+	end
+	theme.box(x, y, w, h, isHovered and "1A2443" or (item and "141B36" or "0F1530"), border, 6)
+	-- Two cells wide or more: room for the name. Narrow slots (rings, flasks) show the item on hover.
+	local big = w > cell * 1.5
+	local iconSize = math.min(w, h) * (big and 0.5 or 0.72)
+	local image = art.image(item)
+	local icon = not image and iconFor(slot, item)
+	if image then
+		art.draw(image, x + 4, y + 4, w - 8, h - 8)
+	elseif icon then
+		local iconY = big and item and y + h * 0.42 - iconSize / 2 or y + (h - iconSize) / 2
+		SetDrawColor(1, 1, 1, item and 0.9 or 0.25)
+		DrawImage(icon, x + (w - iconSize) / 2, iconY, iconSize, iconSize)
+	elseif item then
+		theme.rect(x + w / 2 - 6, y + h / 2 - 6, 12, 12, rarity, 6)
+	end
+	if item and big then
+		local loss, lossColor = lossText(impacts[slot.slotName])
+		if loss then
+			theme.fill("0B1020", 0.8)
+			DrawRoundedRect(x + 1, y + 1, w - 2, 20, 5)
+			theme.text(x + w / 2, y + 4, 12, "UI BOLD", lossColor, loss, "CENTER_X")
+		end
+		-- One cell high (belt): the name would cover the art; it is on hover.
+		if h > cell * 1.5 then
+			local nameH = ui.wrappedHeight(13, "UI BOLD", itemName(item), w - 10, 15)
+			theme.fill("0B1020", 0.8)
+			DrawRoundedRect(x + 1, y + h - nameH - 9, w - 2, nameH + 8, 5)
+			ui.wrapped(x + w / 2, y + h - nameH - 5, 13, "UI BOLD", rarity, itemName(item), w - 10, 15, "CENTER_X")
+		end
+	elseif item and h > w then
+		-- A flask: only the percentage it is worth.
+		local impact = impacts[slot.slotName]
+		local loss, lossColor = lossText(impact)
+		if loss and impact and math.max(impact.damage, impact.defense) >= 0.01 then
+			theme.fill("0B1020", 0.8)
+			DrawRoundedRect(x + 1, y + 1, w - 2, 20, 5)
+			theme.text(x + w / 2, y + 4, 12, "UI BOLD", lossColor, loss:match("^%S+"), "CENTER_X")
+		end
+	elseif not item and big and h > cell * 1.5 then
+		local reason = twoHandedReason(itemsTab, slot)
+		ui.wrapped(x + w / 2, y + h - 40, 12, "UI", colors.faint, reason or ("Empty " .. (slot.label or slot.slotName)), w - 10, 15, "CENTER_X")
+	end
+	if item then
+		drawSlotRunes(item, x, y, w, h)
+	end
+	if item and isHovered then
+		state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
+	end
+	if focus.get("item") == slot.slotName then
+		if focus.first("item-scroll") then
+			state.scroll = math.max(0, state.scroll + y - 60)
+		end
+		focus.outline(x, y, w, h)
+	end
+	addButton({ x = x, y = y, w = w, h = h }, function()
+		state.selected = slot.slotName
+		state.detailScroll = 0
+	end)
+end
+
+-- The bottom row: PoE1's five flasks; PoE2's life flask, charms, mana flask.
+local function dollBottomRow(flasks, charms)
+	if #charms == 0 then
+		return flasks
+	end
+	local row = { flasks[1] }
+	for _, charm in ipairs(charms) do
+		table.insert(row, charm)
+	end
+	for index = 2, #flasks do
+		table.insert(row, flasks[index])
+	end
+	return row
+end
+
+-- Draws the doll; returns the y below it and the gear slots it has no place for.
+local function drawDoll(itemsTab, groups, x, y, width, impacts)
+	theme.text(x, y, 17, "UI BOLD", colors.text, "Equipped")
+	y = y + 30
+	local cell = math.min(DOLL_MAX_CELL, math.floor((width - DOLL_GAP * (DOLL_COLUMNS - 1)) / DOLL_COLUMNS))
+	local step = cell + DOLL_GAP
+	local left = x + math.floor((width - (DOLL_COLUMNS * step - DOLL_GAP)) / 2)
+	local leftover = { }
+	for _, slot in ipairs(groups.gear) do
+		local area = dollArea(slot)
+		if area then
+			drawDollSlot(itemsTab, slot, left + area[1] * step, y + area[2] * step, area[3] * step - DOLL_GAP, area[4] * step - DOLL_GAP, impacts, cell)
+		else
+			table.insert(leftover, slot)
+		end
+	end
+	y = y + DOLL_ROWS * step + 8
+	local row = dollBottomRow(groups.flasks, groups.charms)
+	if #row > 0 then
+		local rowW = #row * step - DOLL_GAP
+		local rx = x + math.floor((width - rowW) / 2)
+		for _, slot in ipairs(row) do
+			local tall = not slot.slotName:find("^Charm")
+			local h = tall and step * 2 - DOLL_GAP or cell
+			drawDollSlot(itemsTab, slot, rx, y + (tall and 0 or cell / 2 + DOLL_GAP / 2), cell, h, impacts, cell)
+			rx = rx + step
+		end
+		y = y + step * 2
+	end
+	return y + 12, leftover
 end
 
 local JEWEL_KINDS = { cluster = "Cluster jewel", timeless = "Timeless jewel" }
@@ -563,6 +729,7 @@ local function impactOf(build, slotName)
 end
 
 local MOD_GROUPS = {
+	{ "runeModLines", "Runes" },
 	{ "enchantModLines", "Enchant" },
 	{ "scourgeModLines", "Scourge" },
 	{ "implicitModLines", "Base" },
@@ -1070,7 +1237,11 @@ local function drawDetailContent(build, width)
 		cy = cy + 20
 	end
 	cy = drawMods(item, cx, cy, inner)
-	cy = drawSockets(item, cx, cy)
+	if (item.itemSocketCount or 0) > 0 and item.runes then
+		cy = runes.draw(build, clicks, slot.slotName, item, cx, cy, inner)
+	else
+		cy = drawSockets(item, cx, cy)
+	end
 	cy = drawActions(build, slot, item, cx, cy + 6)
 	return drawSwaps(itemsTab, slot, cx, cy + 8, inner)
 end
@@ -1409,9 +1580,9 @@ function items.draw(build, viewport, gearImpact)
 	local columns = width >= 1000 and 4 or width >= 700 and 3 or 2
 	local ly = 4 - state.scroll
 	ly = drawAttributes(build, PAD, ly, width)
-	ly = drawCardGrid(itemsTab, "Equipped", groups.gear, PAD, ly, width, columns, CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Flasks", groups.flasks, PAD, ly, width, columns, CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Charms", groups.charms, PAD, ly, width, columns, CARD_HEIGHT, impacts)
+	local leftover
+	ly, leftover = drawDoll(itemsTab, groups, PAD, ly, width, impacts)
+	ly = drawCardGrid(itemsTab, "More gear", leftover, PAD, ly, width, columns, CARD_HEIGHT, impacts)
 	ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, columns, SMALL_CARD_HEIGHT, impacts)
 	ly = drawJewels(build, jewelList, jewelSubtitles, PAD, ly, width, columns, impacts)
 	drawingIn(0, 0, nil)
@@ -1499,6 +1670,10 @@ end
 
 function items.debugEdit()
 	openEditor()
+end
+
+function items.debugDetailScroll(scroll)
+	state.detailScroll = scroll
 end
 
 function items.debugSelect(slotName, classic, scroll)
