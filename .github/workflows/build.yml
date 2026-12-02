@@ -38,6 +38,10 @@ jobs:
         # Not every Windows 10 has the VC++ redistributable (vcruntime140.dll).
         run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
 
+      - name: Install WebKitGTK (resking-browser)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
+
       - uses: Swatinem/rust-cache@v2
 
       - name: Fetch Path of Building (latest release)
@@ -76,7 +80,7 @@ jobs:
             else
               tar -czf "$name.tar.gz" -C "dist/$game" .
               # Update archive for the in-app updater: no PoB bundle.
-              tar -czf "$name-update.tar.gz" -C "dist/$game" "$app" install.sh uninstall.sh icon.png
+              tar -czf "$name-update.tar.gz" -C "dist/$game" "$app" resking-browser install.sh uninstall.sh icon.png
             fi
           done
 

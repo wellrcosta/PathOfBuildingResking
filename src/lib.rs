@@ -1,3 +1,4 @@
+mod browser;
 mod api;
 mod dds;
 mod font;
@@ -74,6 +75,7 @@ fn dispatch(lua: &Lua, name: &str, args: impl IntoLuaMulti) -> Option<MultiValue
 /// and PoB's pure-Lua libraries (dkjson, xml, sha1...) on the module path.
 pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
     http::register(lua)?;
+    browser::register(lua)?;
     socket::register(lua)?;
     lua.load(SHARED).set_name("@shared.lua").exec()?;
     let package: mlua::Table = lua.globals().get("package")?;
@@ -691,11 +693,11 @@ mod tests {
             assert(fill("Adds (10-15) to (30-40) Fire Damage", { 35, 12 }) == "Adds 12 to 35 Fire Damage")
             -- No roll fits: the middle of the range.
             assert(fill("(20-30)% increased Spell Damage", {}) == "25% increased Spell Damage")
-            -- What the Mobalytics bookmarklet copies is recognised; a build code isn't.
+            -- Mobalytics guide links are recognised; a build code or another game's link isn't.
             local mobalytics = require("reskin.mobalytics")
-            assert(mobalytics.matches('{"pobReskin":"mobalytics","url":"x","doc":{}}'))
-            assert(not mobalytics.matches("eNrtPWlz2ziyn0e"))
-            assert(mobalytics.bookmarklet:sub(1, 11) == "javascript:")
+            assert(mobalytics.isLink(" https://mobalytics.gg/poe-2/builds/deadrabbit-grenades-gemling-league-starter "))
+            assert(not mobalytics.isLink("https://mobalytics.gg/poe/builds/some-build"))
+            assert(not mobalytics.isLink("eNrtPWlz2ziyn0e"))
             "#,
         )
         .exec()

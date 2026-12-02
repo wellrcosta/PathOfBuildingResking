@@ -60,15 +60,15 @@ function guide.fetch(text, onDone)
 	if text == "" then
 		return onDone(nil, "The clipboard is empty. Copy the guide's build code or link first.")
 	end
-	-- Maxroll guides and planners, Mobalytics guides copied by the bookmarklet: converted by the
+	-- Maxroll guides and planners, Mobalytics guides (read in a browser window): converted by the
 	-- reskin (most have no PoB export).
 	local function converted(xmlText, nameOrError)
 		onDone(xmlText, not xmlText and nameOrError or nil)
 	end
 	if maxroll.parse(text) then
 		return maxroll.fetch(text, converted)
-	elseif mobalytics.matches(text) then
-		return mobalytics.convert(text, converted)
+	elseif mobalytics.isLink(text) then
+		return mobalytics.fetch(text, converted)
 	end
 	for _, site in ipairs(buildSites.websiteList) do
 		if text:match(site.matchURL) then

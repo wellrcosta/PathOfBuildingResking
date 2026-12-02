@@ -1,8 +1,7 @@
 -- Imports a Mobalytics PoE2 build guide. Its pages sit behind Cloudflare's browser check, so
--- the app can't download them: the guide is read in the user's own browser by a bookmarklet
--- (mobalytics.bookmarklet), which copies the guide's build data from the page it has open
--- ({ pobReskin = "mobalytics", url, doc }). Pasted in Import / Export or "Compare with a
--- guide", it becomes a PoB build like a Maxroll one: a loadout per build variant ("ACT 1"...),
+-- the app can't download them: a pasted link opens in a small browser window (the
+-- resking-browser helper, through ReadWebPage), where mobalytics.pageScript reads the guide's
+-- build data. From Import / Export or "Compare with a guide", it becomes a PoB build like a Maxroll one: a loadout per build variant ("ACT 1"...),
 -- the guide's text as notes. Names map through PoB's data (gems, bases, uniques, mods, tree).
 
 local dkjson = require("dkjson")
@@ -25,13 +24,13 @@ local WEAPON_SLOTS = {
 }
 local ATTRIBUTE_LISTS = { str = "strNodes", dex = "dexNodes", int = "intNodes" }
 
--- The bookmarklet: a bookmark whose address is this script. On a Mobalytics build guide (freshly
--- loaded: the page keeps the data of the first page it loaded) it copies the guide's build.
-mobalytics.bookmarklet = [[javascript:(()=>{const find=(o,d)=>{if(!o||typeof o!=='object'||d>16)return null;if(o.data&&o.data.buildVariants)return o;for(const k in o){const r=find(o[k],d+1);if(r)return r}return null};try{const slug=location.pathname.split('/').filter(Boolean).pop();let root=window.__PRELOADED_STATE__;const qs=root&&root.poe2State&&root.poe2State.apollo&&root.poe2State.apollo.graphqlV2&&root.poe2State.apollo.graphqlV2.queries;if(qs){root=qs.find(q=>JSON.stringify(q.queryKey||'').includes(slug));if(!root){alert('Reload the page (F5) and click again: the build data is from another page.');return}}const doc=find(root,0);if(!doc){alert('No Mobalytics build guide on this page.');return}navigator.clipboard.writeText(JSON.stringify({pobReskin:'mobalytics',url:location.href,doc:doc})).then(()=>alert('Build copied. In PoB Resking: Import / Export > Paste from clipboard.'),e=>alert('Could not copy: '+e))}catch(e){alert('Could not read the build: '+e)}})();]]
+-- Runs in the browser window on every page load (Cloudflare's check comes first) and posts the
+-- guide's build data once the page has it ({ pobReskin = "mobalytics", url, doc }).
+mobalytics.pageScript = [[(()=>{const find=(o,d)=>{if(!o||typeof o!=='object'||d>16)return null;if(o.data&&o.data.buildVariants)return o;for(const k in o){const r=find(o[k],d+1);if(r)return r}return null};const tick=()=>{try{const slug=location.pathname.split('/').filter(Boolean).pop();let root=window.__PRELOADED_STATE__;const qs=root&&root.poe2State&&root.poe2State.apollo&&root.poe2State.apollo.graphqlV2&&root.poe2State.apollo.graphqlV2.queries;if(qs)root=qs.find(q=>JSON.stringify(q.queryKey||'').includes(slug));const doc=find(root,0);if(doc){window.ipc.postMessage(JSON.stringify({pobReskin:'mobalytics',url:location.href,doc:doc}));return}}catch(e){}setTimeout(tick,500)};if(document.readyState==='loading')addEventListener('DOMContentLoaded',tick);else tick()})();]]
 
--- Whether pasted text is a guide the bookmarklet copied.
-function mobalytics.matches(text)
-	return type(text) == "string" and text:sub(1, 40):find('"pobReskin":"mobalytics"', 1, true) ~= nil
+-- Whether text is a Mobalytics PoE2 build guide link.
+function mobalytics.isLink(text)
+	return type(text) == "string" and text:match("^%s*https?://mobalytics%.gg/poe%-2/builds/[%w%-]+") ~= nil
 end
 
 -- Names, by Mobalytics slug ("multishot-ii", "quipolatls-soul-core-of-flow") ----------------
@@ -348,6 +347,52 @@ local function buildNotes(doc, url, titles, descriptions, variants)
 end
 
 -- The PoB build XML for a pasted guide; nil and why not.
+-- Quest rewards ----------------------------------------------------------------------------
+
+-- A reward's lines without case, leading "+" or order: Mobalytics writes "+30% increased Global
+-- Armour..." where PoB has "30% increased Global Armour...".
+local function rewardKey(lines)
+	local keys = { }
+	for _, line in ipairs(lines) do
+		table.insert(keys, (line:lower():gsub("^[%s%+]+", ""):gsub("%s+$", "")))
+	end
+	table.sort(keys)
+	return table.concat(keys, "|")
+end
+
+-- The PoB quest (one not taken yet) offering a reward with these lines, and that option.
+local function questOption(key, taken)
+	for _, quest in ipairs(data.questRewards or { }) do
+		if quest.Options and quest.useConfig ~= false and not taken[quest] then
+			for _, option in ipairs(quest.Options) do
+				local lines = { }
+				for line in option:gmatch("[^\n]+") do
+					table.insert(lines, line)
+				end
+				if rewardKey(lines) == key then
+					return quest, option
+				end
+			end
+		end
+	end
+end
+
+-- The rewards the guide picks, as PoB's quest options (Assumptions > Quest Rewards). Only
+-- quests with a choice: PoB counts the ones without a choice by default.
+local function questConfigXml(doc)
+	local picked = doc.data and doc.data.questRewards and doc.data.questRewards.quests or { }
+	local inputs, taken = { }, { }
+	for _, entry in ipairs(picked) do
+		local modifiers = entry.reward and entry.reward.modifiers
+		local quest, option = questOption(rewardKey(modifiers or { }), taken)
+		if modifiers and quest then
+			taken[quest] = true
+			table.insert(inputs, "<Input " .. attributes({ { "name", "quest" .. quest.Description .. quest.Area .. quest.Info }, { "string", option } }) .. "/>")
+		end
+	end
+	return "<Config>" .. table.concat(inputs) .. "</Config>"
+end
+
 function mobalytics.buildXml(payload)
 	local doc = payload.doc or { }
 	local variants = doc.data and doc.data.buildVariants and doc.data.buildVariants.values or { }
@@ -417,6 +462,7 @@ function mobalytics.buildXml(payload)
 		.. '<Tree activeSpec="' .. #specs .. '">' .. table.concat(specs) .. "</Tree>"
 		.. '<Items activeItemSet="' .. #itemSets .. '">' .. table.concat(itemXml) .. table.concat(itemSets) .. "</Items>"
 		.. '<Skills activeSkillSet="' .. #skillSets .. '">' .. table.concat(skillSets) .. "</Skills>"
+		.. questConfigXml(doc)
 		.. "<Notes>" .. escape(buildNotes(doc, payload.url or "mobalytics.gg", titles, descriptions, variants)) .. "</Notes>"
 		.. "</PathOfBuilding2>"
 	return xml, nil, skipped
@@ -429,13 +475,27 @@ function mobalytics.convert(text, callback)
 	end
 	local payload = dkjson.decode(text)
 	if type(payload) ~= "table" or not payload.doc then
-		return callback(nil, "The pasted Mobalytics build could not be read: copy it again with the bookmarklet.")
+		return callback(nil, "The Mobalytics guide could not be read: no build data on the page.")
 	end
 	local ok, xml, err, skipped = pcall(mobalytics.buildXml, payload)
 	if not ok or not xml then
 		return callback(nil, "Could not convert the build: " .. tostring(ok and err or xml))
 	end
 	callback(xml, payload.doc.data and payload.doc.data.name or "Mobalytics build", skipped)
+end
+
+-- Opens the guide link in the browser window, then converts it; callback like convert's.
+function mobalytics.fetch(link, callback)
+	local id = LaunchSubScript("return ReadWebPage(...)", "", "", link:match("^%s*(.-)%s*$"), mobalytics.pageScript)
+	if not id then
+		return callback(nil, "Could not open the browser window.")
+	end
+	launch:RegisterSubScript(id, function(text, errMsg)
+		if not text then
+			return callback(nil, errMsg == "cancelled" and "Closed before the guide loaded." or tostring(errMsg))
+		end
+		mobalytics.convert(text, callback)
+	end)
 end
 
 return mobalytics

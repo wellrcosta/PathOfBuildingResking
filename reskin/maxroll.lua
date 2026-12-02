@@ -84,8 +84,9 @@ local function noteText(node, out)
 	for _, child in ipairs(node.children or { }) do
 		noteText(child, out)
 	end
+	-- A blank line after a paragraph: the notes reader keeps paragraphs apart by it.
 	if kind == "paragraph" then
-		table.insert(out, "\n")
+		table.insert(out, "\n\n")
 	end
 end
 

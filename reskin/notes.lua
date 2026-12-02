@@ -1,7 +1,8 @@
 -- The Notes tab opens as a reader: the build's notes wrapped to the width, with PoB's colour
--- codes applied, short lines ending in ":" as headings, links that open in the browser, and
--- a Copy button on each block (lines not separated by a blank line), since guides keep vendor
--- regexes, buy lists and trade strings there. "Edit notes" switches to PoB's own editor.
+-- codes applied, headings (short lines ending in ":" or all in one colour), bullets where the
+-- text has them, links that open in the browser, a Copy button on codes (vendor regexes, build
+-- codes, trade strings) and a search that keeps the matching paragraphs. "Edit notes" switches
+-- to PoB's own editor.
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
@@ -16,8 +17,23 @@ local SCROLL_STEP = 72
 local COPIED_MS = 1500
 local CODE_LENGTH = 200
 
+local SEARCH_WIDTH = 260
+
 local clicks = ui.clicks()
-local state = { editing = false, scroll = 0 }
+local state = { editing = false, scroll = 0, query = "" }
+
+-- The search field (PoB's EditControl), created on first draw.
+local function searchField()
+	if not state.host then
+		state.host = theme.newControl("ControlHost")
+		state.search = theme.newControl("EditControl", nil, { 0, 0, SEARCH_WIDTH, 22 }, "", "Search the notes", "%c", 100, function(buf)
+			state.query = buf:lower()
+			state.scroll = 0
+		end)
+		state.host.controls.search = state.search
+	end
+	return state.search
+end
 
 local ESCAPE = "%^x%x%x%x%x%x%x"
 
@@ -154,11 +170,28 @@ end
 
 local URL = "https?://[%w%-%._~:/%?#%[%]@!%$&'%(%)%*%+,;=%%]+"
 
-local function isHeading(plain)
-	return #plain <= 80 and plain:match(":$") ~= nil
+local HEADING_LENGTH = 80
+local MAX_CODE_SPACES = 3
+
+-- A short line ending in ":", or one all in one colour (guides colour their section titles).
+local function isHeading(line, plain)
+	if #plain > HEADING_LENGTH then
+		return false
+	end
+	return plain:match(":$") ~= nil or line:match("^%s*" .. ESCAPE .. "[^%^]+%^?%d?%s*$") ~= nil
 end
 
--- Blocks of consecutive non-empty lines; a single short line ending in ":" is a heading.
+-- Something to paste elsewhere: a long unbroken string (build code, trade list), a quoted
+-- string or a regex ("rint|mov") with few spaces.
+local function isCode(plain)
+	local spaces = select(2, plain:gsub("%s", ""))
+	if #plain > CODE_LENGTH and spaces == 0 then
+		return true
+	end
+	return spaces <= MAX_CODE_SPACES and (plain:match('^".*"$') ~= nil or plain:find("|", 1, true) ~= nil)
+end
+
+-- Paragraphs (consecutive non-empty lines); headings and codes are blocks of their own.
 local function parseBlocks(text)
 	local blocks, current = { }, nil
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
@@ -166,35 +199,57 @@ local function parseBlocks(text)
 		local plain = StripEscapes(line):match("^%s*(.-)%s*$")
 		if plain == "" or plain:match("^%*+$") then
 			current = nil
+		elseif isHeading(line, plain) then
+			table.insert(blocks, { heading = true, plain = { (plain:gsub(":$", "")) } })
+			current = nil
+		elseif isCode(plain) then
+			table.insert(blocks, { code = true, copy = plain, plain = { plain } })
+			current = nil
 		else
 			if not current then
 				current = { lines = { }, plain = { } }
 				table.insert(blocks, current)
 			end
-			local item = line:gsub("^%s*[%-%*•]+%s+", "")
-			table.insert(current.lines, highlightNames(item))
+			local item, bullets = line:gsub("^%s*[%-%*•]+%s+", "")
+			table.insert(current.lines, { text = highlightNames(item), bullet = bullets > 0 })
 			table.insert(current.plain, plain)
 		end
 	end
 	for _, block in ipairs(blocks) do
-		block.heading = #block.lines == 1 and isHeading(block.plain[1])
-		block.copy = table.concat(block.plain, "\n")
-		-- A code to paste somewhere (trade lists, build codes): one long unbroken string.
-		block.code = #block.lines == 1 and #block.plain[1] > CODE_LENGTH and not block.plain[1]:find("%s")
+		block.search = table.concat(block.plain, "\n"):lower()
 	end
 	return blocks
+end
+
+-- With a search, the blocks containing it, each under its section's heading.
+local function visibleBlocks(blocks, query)
+	if query == "" then
+		return blocks
+	end
+	local shown, heading = { }, nil
+	for _, block in ipairs(blocks) do
+		if block.heading then
+			heading = block
+		elseif block.search:find(query, 1, true) then
+			if heading then
+				table.insert(shown, heading)
+				heading = nil
+			end
+			table.insert(shown, block)
+		end
+	end
+	return shown
 end
 
 -- Screen rows of a block, with the links on each row (positions in plain text).
 local BULLET_INDENT = 20
 
--- Lines of a block of several are list items (a bullet and a hanging indent), as guides
--- write them; a single line is a paragraph.
+-- Lines written as list items get a bullet and a hanging indent.
 local function blockRows(block, width)
 	local rows = { }
-	local listed = #block.lines > 1
 	for _, line in ipairs(block.lines) do
-		local wrapped = wrapParagraph(line, width - (listed and BULLET_INDENT or 0))
+		local listed = line.bullet
+		local wrapped = wrapParagraph(line.text, width - (listed and BULLET_INDENT or 0))
 		for index, row in ipairs(wrapped) do
 			local links = { }
 			local plain = StripEscapes(row)
@@ -234,6 +289,11 @@ local function pasteGuide(build)
 end
 
 local function drawToolbar(build, x, y, width)
+	local textX = x
+	if not state.editing then
+		searchField():SetAnchor("TOPLEFT", nil, "TOPLEFT", x, y + 5)
+		textX = x + SEARCH_WIDTH + 14
+	end
 	local label = state.editing and "Done" or "Edit notes"
 	local editW = ui.buttonWidth(label)
 	ui.button(clicks, x + width - editW, y, label, state.editing, function()
@@ -243,16 +303,15 @@ local function drawToolbar(build, x, y, width)
 		local pasteLabel = "Paste a guide"
 		ui.button(clicks, x + width - editW - 8 - ui.buttonWidth(pasteLabel), y, pasteLabel, false, function() pasteGuide(build) end)
 		if state.pasteStatus then
-			theme.text(x, y + 8, 14, "UI", colors.accentText, state.pasteStatus)
+			theme.text(textX, y + 8, 14, "UI", colors.accentText, state.pasteStatus)
 			return
 		end
 	end
 	if not state.editing then
-		theme.text(x, y + 8, 14, "UI", colors.muted, "Hover a block of text to copy it. Links open in your browser.")
+		theme.text(textX, y + 8, 14, "UI", colors.muted, "Codes (regexes, build codes) have a Copy button. Links open in your browser.")
 	end
 end
 
--- One block: a heading, or text with a Copy button while hovered; returns the y below it.
 local function copyButton(block, x, y)
 	local copied = state.copiedBlock == block.copy and state.copiedAt and GetTime() - state.copiedAt < COPIED_MS
 	local label = copied and "Copied" or "Copy"
@@ -286,15 +345,11 @@ local function drawBlock(block, x, y, width, viewHeight)
 		return y + 34
 	end
 	if block.rowsWidth ~= width then
-		block.rows, block.rowsWidth = blockRows(block, width - 90), width
+		block.rows, block.rowsWidth = blockRows(block, width), width
 	end
 	local rows = block.rows
-	local height = #rows * LINE_HEIGHT + 12
+	local height = #rows * LINE_HEIGHT
 	if y + height > 0 and y < viewHeight then
-		local hovered = clicks:hovered(x - 12, y - 6, width + 24, height)
-		if hovered then
-			theme.rect(x - 12, y - 6, width + 24, height, colors.tile, 6)
-		end
 		for index, row in ipairs(rows) do
 			local ry = y + (index - 1) * LINE_HEIGHT
 			if row.bullet then
@@ -302,9 +357,6 @@ local function drawBlock(block, x, y, width, viewHeight)
 			end
 			theme.text(x + row.indent, ry, SIZE, "UI", colors.text, row.text)
 			drawLinks(row, x + row.indent, ry)
-		end
-		if hovered then
-			copyButton(block, x + width, y - 2)
 		end
 	end
 	return y + height + PARAGRAPH_GAP
@@ -333,16 +385,24 @@ function notes.draw(build, area)
 		state.parsedText, state.blocks = text, parseBlocks(text)
 	end
 	local y = 20 - state.scroll
-	for _, block in ipairs(state.blocks) do
+	local shown = visibleBlocks(state.blocks, state.query)
+	if #shown == 0 then
+		theme.text(28, y, SIZE, "UI", colors.faint, "Nothing in the notes matches \"" .. state.query .. "\".")
+	end
+	for _, block in ipairs(shown) do
 		y = drawBlock(block, 28, y, rect.w - 56, rect.h)
 	end
 	clicks:at(0, 0, nil)
 	SetViewport()
 	state.rect, state.content = rect, y + state.scroll + 20
+	state.host:DrawControls(main.viewPort)
 	SetDrawLayer(5, 0)
 end
 
 function notes.input(inputEvents)
+	if state.host and not state.editing then
+		state.host:ProcessControlsInput(inputEvents, main.viewPort)
+	end
 	local cursorX, cursorY = GetCursorPos()
 	for id, event in ipairs(inputEvents) do
 		if event.type == "KeyDown" and event.key == "LEFTBUTTON" then

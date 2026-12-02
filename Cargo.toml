@@ -19,6 +19,9 @@ sha2 = "0.11.3"
 # Copy to the OS clipboard: miniquad's doesn't reach other apps on X11/XWayland (it refuses
 # TARGETS requests) nor on Windows (it opens the clipboard without a window).
 arboard = { version = "3.7.0", default-features = false }
+# resking-browser only (src/bin/resking-browser.rs): the app itself links neither.
+wry = "0.58"
+tao = "0.38"
 
 [profile.dev.package."*"]
 # Image decoding and LuaJIT are painfully slow unoptimized.

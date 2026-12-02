@@ -16,7 +16,9 @@ esac
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 mkdir -p "$out"
-for exe in "$root/target/release/$app" "$root/target/release/$app.exe"; do
+# resking-browser: the browser window for guides the app can't download (Mobalytics).
+for exe in "$root/target/release/$app" "$root/target/release/$app.exe" \
+	"$root/target/release/resking-browser" "$root/target/release/resking-browser.exe"; do
 	if [[ -f "$exe" ]]; then
 		cp "$exe" "$out/"
 	fi
