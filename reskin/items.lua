@@ -257,8 +257,10 @@ local function lossText(impact)
 		return nil, colors.faint
 	end
 	local biggest = math.max(impact.damage, impact.defense)
+	-- Under 1%: no tag. A small number here often means "not measured" (an item whose value
+	-- PoB can't calculate), not "unimportant", so it is left out.
 	if biggest < 0.01 then
-		return "barely matters", colors.faint
+		return nil, colors.faint
 	end
 	local label = impact.damage >= impact.defense and "damage" or "defense"
 	return string.format("-%d%% %s", math.floor(biggest * 100 + 0.5), label), colors.bad
@@ -414,10 +416,15 @@ local function drawSlotRunes(item, x, y, w, h)
 	local rx, ry = x + w - size - 4, y + 24
 	for index = 1, count do
 		local name = item.runes[index]
-		theme.box(rx, ry, size, size, "0B1020", colors.line, size / 2)
-		local image = name and name ~= "None" and art.rune(name)
+		local filled = name and name ~= "None"
+		local isHovered = hovered(rx, ry, size, size)
+		theme.box(rx, ry, size, size, "0B1020", isHovered and colors.accent or colors.line, size / 2)
+		local image = filled and art.rune(name)
 		if image then
 			art.draw(image, rx + 1, ry + 1, size - 2, size - 2)
+		end
+		if isHovered then
+			state.runeHover = { name = filled and name or nil, item = item, x = rx + clicks.dx, y = ry + clicks.dy, size = size }
 		end
 		ry = ry + size + 2
 	end
@@ -479,7 +486,7 @@ local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
 	if item then
 		drawSlotRunes(item, x, y, w, h)
 	end
-	if item and isHovered then
+	if item and isHovered and not (state.runeHover and state.runeHover.item == item) then
 		state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
 	end
 	if focus.get("item") == slot.slotName then
@@ -1237,7 +1244,7 @@ local function drawDetailContent(build, width)
 		cy = cy + 20
 	end
 	cy = drawMods(item, cx, cy, inner)
-	if (item.itemSocketCount or 0) > 0 and item.runes then
+	if runes.applies(item) then
 		cy = runes.draw(build, clicks, slot.slotName, item, cx, cy, inner)
 	else
 		cy = drawSockets(item, cx, cy)
@@ -1252,6 +1259,7 @@ local function drawDetail(build, x, y, width, height)
 	SetViewport(x, y, width, height)
 	drawingIn(x, y, { x = x, y = y, w = width, h = height })
 	local bottom = drawDetailContent(build, width)
+	ui.drawOverlay(clicks)
 	drawingIn(0, 0, nil)
 	SetViewport()
 	state.detailRect = { x = x, y = y, w = width, h = height }
@@ -1509,7 +1517,35 @@ local function drawCompare(build, screenW, screenH)
 end
 
 -- PoB's full item tooltip (properties, requirements, mods, what equipping it changes) on hover.
+-- A rune or soul core in a slot of the doll: its name, art and what it gives on that item.
+local function drawRuneTooltip(build)
+	local hover = state.runeHover
+	local width = 320
+	local lines = hover.name and runes.lines(build, hover.item, hover.name) or { "An empty socket: pick a rune in the item's details." }
+	local height = 52
+	for _, line in ipairs(lines) do
+		height = height + ui.wrappedHeight(13, "UI", line, width - 24, 17)
+	end
+	local x = math.min(hover.x + hover.size + 8, main.screenW - width - 8)
+	local y = math.min(hover.y, main.screenH - height - 8)
+	SetDrawLayer(5, 100)
+	theme.box(x, y, width, height, colors.panel, colors.accent, 8)
+	local image = hover.name and art.rune(hover.name)
+	if image then
+		art.draw(image, x + 10, y + 10, 28, 28)
+	end
+	theme.text(x + 46, y + 16, 15, "UI BOLD", colors.text, hover.name or "Empty socket")
+	local ly = y + 46
+	for _, line in ipairs(lines) do
+		ly = ly + ui.wrapped(x + 12, ly, 13, "UI", colors.muted, line, width - 24, 17)
+	end
+	SetDrawLayer(1, 1)
+end
+
 local function drawHoverTooltip(build)
+	if state.runeHover and not state.setMenuOpen then
+		return drawRuneTooltip(build)
+	end
 	local hover = state.hover
 	if not hover or state.setMenuOpen then
 		return
@@ -1576,7 +1612,7 @@ function items.draw(build, viewport, gearImpact)
 	local listRect = { x = viewport.x, y = listTop, w = mainW, h = viewport.y + viewport.height - listTop }
 	SetViewport(listRect.x, listRect.y, listRect.w, listRect.h)
 	drawingIn(listRect.x, listRect.y, listRect)
-	state.hover = nil
+	state.hover, state.runeHover = nil, nil
 	local columns = width >= 1000 and 4 or width >= 700 and 3 or 2
 	local ly = 4 - state.scroll
 	ly = drawAttributes(build, PAD, ly, width)

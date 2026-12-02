@@ -1,5 +1,5 @@
 -- PoE2 sockets in the Items tab's details: what each rune or soul core gives on this item,
--- swapping it for another one (each measured on the build, best first), and its price on trade.
+-- swapping it for another one (each measured on the build, best first), and its trade search.
 -- The list of runes that fit, with their lines for this kind of item, is PoB's
 -- (ItemsTab:GetValidRunesForItem).
 
@@ -13,9 +13,8 @@ local colors = theme.colors
 local runes = { }
 
 local ICON = 28
-local PRICES_LISTED = 4
 
--- { slotName, open = socket index being changed, impacts = { [key] = result }, prices = { [name] = trade state } }
+-- { slotName, item, open = socket index being changed, impacts = { [key] = result } }
 local state = { }
 
 local function isEmpty(name)
@@ -37,6 +36,11 @@ local function linesOf(build, item, name)
 		end
 	end
 	return { }
+end
+
+-- What `name` gives on this item (its lines for the item's kind), for tooltips elsewhere.
+function runes.lines(build, item, name)
+	return linesOf(build, item, name)
 end
 
 -- The item with another rune in socket `index`, as a copy.
@@ -82,8 +86,9 @@ local function impactOf(build, slotName, item, index, name)
 	return state.impacts[key]
 end
 
-local function socketRune(build, item, index, name)
-	item.runes[index] = name
+-- After any change to the item's sockets: PoB re-reads the item, the build recalculates, and
+-- Ctrl+Z can undo it.
+local function itemChanged(build, item)
 	item:UpdateRunes()
 	item:BuildAndParseRaw()
 	build.itemsTab:PopulateSlots()
@@ -92,11 +97,32 @@ local function socketRune(build, item, index, name)
 	state.open = nil
 end
 
--- Runes and soul cores sell on the bulk exchange (as currency), in the league picked here.
-local function checkPrice(name)
-	local search = { leagueIndex = state.leagueIndex or 1, want = name }
-	state.prices[name] = search
-	trade.exchangePrices(search)
+local function socketRune(build, item, index, name)
+	item.runes[index] = name
+	itemChanged(build, item)
+end
+
+-- Sockets the item's base allows, one more when corrupted (as the game's corruption can add).
+local function socketLimit(item)
+	local limit = item.base and item.base.socketLimit or 0
+	return math.min(6, limit + (item.corrupted and 1 or 0))
+end
+
+local function addSocket(build, item)
+	item.itemSocketCount = item.itemSocketCount + 1
+	item.runes[item.itemSocketCount] = "None"
+	itemChanged(build, item)
+end
+
+local function removeSocket(build, item, index)
+	table.remove(item.runes, index)
+	item.itemSocketCount = item.itemSocketCount - 1
+	itemChanged(build, item)
+end
+
+-- Whether the details show the sockets section: PoE2 items that have or can have sockets.
+function runes.applies(item)
+	return item.runes ~= nil and ((item.itemSocketCount or 0) > 0 or socketLimit(item) > 0)
 end
 
 local function drawIcon(name, x, y, size)
@@ -112,31 +138,6 @@ local function drawLines(lines, x, y, width, color)
 		y = y + ui.wrapped(x, y, 13, "UI", color, line, width, 17)
 	end
 	return y
-end
-
--- "Cheapest: 2 exalted, 3 exalted ... (40 listed)" and a link to the full search.
-local function drawPrice(clicks, search, x, y, width)
-	local prices = search.prices
-	if not prices or prices.loading then
-		theme.text(x, y, 13, "UI", colors.faint, "Checking prices...")
-		return y + 20
-	end
-	if prices.error then
-		return y + ui.wrapped(x, y, 13, "UI", colors.bad, prices.error, width, 17)
-	end
-	if #prices.list == 0 then
-		theme.text(x, y, 13, "UI", colors.muted, "No one is selling it on the exchange in " .. trade.league(search) .. ".")
-		return y + 20
-	end
-	local shown = { }
-	for index = 1, math.min(PRICES_LISTED, #prices.list) do
-		table.insert(shown, prices.list[index])
-	end
-	local text = "Each: " .. table.concat(shown, ", ") .. "  (" .. prices.total .. " sellers"
-		.. (prices.offline and ", none online now" or " online") .. ", " .. trade.league(search) .. ")"
-	y = y + ui.wrapped(x, y, 13, "UI", prices.offline and colors.muted or colors.text, text, width, 17)
-	ui.button(clicks, x, y + 2, "Open the exchange", false, function() OpenURL(prices.url) end)
-	return y + 34
 end
 
 -- The runes that fit, each with what it does to the build, best first once measured.
@@ -188,44 +189,50 @@ local function drawPicker(build, clicks, slotName, item, index, x, y, width)
 	return y
 end
 
--- The item's sockets: each rune's lines on this item, Change and Price. Returns the y below.
+-- Buttons in a row that wraps; returns the y below them.
+local function buttonRow(clicks, buttons, x, y, width)
+	local bx = x
+	for _, button in ipairs(buttons) do
+		local w = ui.buttonWidth(button[1])
+		if bx > x and bx + w > x + width then
+			bx, y = x, y + 38
+		end
+		ui.button(clicks, bx, y, button[1], button.primary, button[2])
+		bx = bx + w + 8
+	end
+	return y + 40
+end
+
+-- The item's sockets: each rune's lines on this item and what can be done with it, adding a
+-- socket. Returns the y below.
 function runes.draw(build, clicks, slotName, item, x, y, width)
 	trade.fetchLeagues()
 	if state.slotName ~= slotName or state.item ~= item then
-		state.slotName, state.item, state.open, state.prices = slotName, item, nil, { }
+		state.slotName, state.item, state.open = slotName, item, nil
 	end
-	theme.text(x, y, 12, "UI BOLD", colors.faint, "Sockets")
-	local leagues = trade.leagueList()
-	state.leagueIndex = math.min(state.leagueIndex or 1, #leagues)
-	local leagueLabel = "Prices in: " .. leagues[state.leagueIndex]
-	ui.button(clicks, x + width - ui.buttonWidth(leagueLabel), y - 8, leagueLabel, false, function()
-		state.leagueIndex = state.leagueIndex % #leagues + 1
-		state.prices = { }
-	end)
-	y = y + 30
-	for index = 1, item.itemSocketCount do
+	local count, limit = item.itemSocketCount, socketLimit(item)
+	theme.text(x, y + 9, 12, "UI BOLD", colors.faint, string.format("Sockets (%d of %d)", count, math.max(limit, count)))
+	local league = trade.league()
+	local leagueW = ui.buttonWidth("League: " .. league) + 18
+	ui.dropdown(clicks, "rune-league", x + width - leagueW, y, "League: ", league, trade.leagueList(), trade.setLeague)
+	y = y + 42
+	for index = 1, count do
 		local name = item.runes[index]
 		local empty = isEmpty(name)
 		local open = state.open == index
 		drawIcon(name, x, y, ICON)
-		local changeLabel = open and "Close" or (empty and "Add a rune" or "Change")
-		local buttonsW = ui.buttonWidth(changeLabel) + (empty and 0 or ui.buttonWidth("Price") + 8)
-		local textX, textW = x + ICON + 10, width - ICON - 10 - buttonsW - 8
-		local rowTop = y
+		local textX, textW = x + ICON + 10, width - ICON - 10
 		y = y + ui.wrapped(textX, y + 5, 15, "UI BOLD", empty and colors.faint or colors.text, empty and "Empty socket" or name, textW, 19)
 		if not empty then
 			y = drawLines(linesOf(build, item, name), textX, y + 4, textW, colors.muted)
 		end
-		local bx = x + width - buttonsW
+		local buttons = { { open and "Close" or (empty and "Add a rune" or "Change"), function() state.open = not open and index or nil end, primary = open } }
 		if not empty then
-			bx = bx + ui.button(clicks, bx, rowTop, "Price", false, function() checkPrice(name) end) + 8
+			table.insert(buttons, { "Trade", function() trade.openExchange(name) end })
+			table.insert(buttons, { "Empty", function() socketRune(build, item, index, "None") end })
 		end
-		ui.button(clicks, bx, rowTop, changeLabel, open, function() state.open = not open and index or nil end)
-		y = math.max(y, rowTop + ICON) + 8
-		local search = not empty and state.prices[name]
-		if search then
-			y = drawPrice(clicks, search, textX, y, width - ICON - 10) + 4
-		end
+		table.insert(buttons, { "Remove socket", function() removeSocket(build, item, index) end })
+		y = buttonRow(clicks, buttons, textX, y + 8, textW) + 4
 		if open then
 			theme.rect(x, y, width, 1, colors.line)
 			y = drawPicker(build, clicks, slotName, item, index, x + 8, y + 10, width - 8) + 6
@@ -233,20 +240,32 @@ function runes.draw(build, clicks, slotName, item, x, y, width)
 			y = y + 10
 		end
 	end
+	if count < limit then
+		ui.button(clicks, x, y, "Add a socket", false, function() addSocket(build, item) end)
+		y = y + 42
+	elseif count == 0 then
+		theme.text(x, y, 13, "UI", colors.faint, "This item can't have sockets.")
+		y = y + 22
+	end
 	return y + 6
 end
 
--- Dev aids (automated checks): open socket `index`'s picker; check a rune's price.
+-- Dev aids (automated checks): open socket `index`'s picker; socket a rune.
 function runes.debugOpen(index)
 	state.open = index
+end
+
+function runes.debugAddSocket(build)
+	addSocket(build, state.item)
+end
+
+function runes.debugRemoveSocket(build, index)
+	removeSocket(build, state.item, index)
 end
 
 function runes.debugSocket(build, index, name)
 	socketRune(build, state.item, index, name)
 end
 
-function runes.debugPrice(name)
-	checkPrice(name)
-end
 
 return runes

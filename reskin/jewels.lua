@@ -449,7 +449,7 @@ end
 local function tradeStateFor(entry)
 	local tradeState = state.trades[entry.item]
 	if not tradeState then
-		tradeState = { leagueIndex = 1 }
+		tradeState = { }
 		state.trades[entry.item] = tradeState
 	end
 	return tradeState
@@ -532,11 +532,7 @@ local function drawSearchPanel(build, entry, query, missing, summary, x, y, widt
 	end
 	local tradeState = tradeStateFor(entry)
 	tradeState.customQuery = query
-	local leagues = trade.leagueList()
-	local league = leagues[math.min(tradeState.leagueIndex, #leagues)]
-	ui.button(clicks, cx, cy, "League: " .. league, false, function()
-		tradeState.leagueIndex = tradeState.leagueIndex % #leagues + 1
-	end)
+	ui.dropdown(clicks, "jewel-league", cx, cy, "League: ", trade.league(), trade.leagueList(), trade.setLeague)
 	cy = cy + 44
 	ui.button(clicks, cx, cy, "Check prices here", true, function() trade.checkPrices(tradeState) end)
 	cy = cy + 44
@@ -549,6 +545,7 @@ local function drawSearchPanel(build, entry, query, missing, summary, x, y, widt
 	end)
 	cy = cy + 56
 	drawPrices(tradeState, cx, cy, inner, describe, try)
+	ui.drawOverlay(clicks)
 end
 
 local function listLabel(build, entry)

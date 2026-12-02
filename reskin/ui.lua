@@ -68,6 +68,61 @@ function ui.button(clicks, x, y, label, primary, onClick)
 	return w
 end
 
+-- A dropdown: a button showing `selected`; clicked, the options open under it. The open list
+-- is drawn by ui.drawOverlay(clicks), which the screen calls last so it sits (and takes
+-- clicks) above everything else. `id` keeps it open across frames. Returns its width.
+local openDropdown
+
+function ui.dropdown(clicks, id, x, y, label, selected, options, onSelect)
+	local text = label .. selected
+	local w = ui.buttonWidth(text) + 18
+	local open = openDropdown == id
+	theme.box(x, y, w, 32, (open or clicks:hovered(x, y, w, 32)) and colors.track or colors.tile, open and colors.accent or "3D4B7A", 8)
+	theme.text(x + 14, y + 8, 14, "UI", colors.text, text)
+	local ax, ay = x + w - 22, y + 13
+	theme.fill(colors.muted)
+	DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
+	clicks:add({ x = x, y = y, w = w, h = 32 }, function()
+		openDropdown = not open and id or nil
+	end)
+	if open then
+		clicks.overlay = { x = x, y = y + 36, w = math.max(w, 200), options = options, selected = selected, onSelect = onSelect }
+	end
+	return w
+end
+
+-- Dev aid (automated checks): open a dropdown by id.
+function ui.debugOpen(id)
+	openDropdown = id
+end
+
+function ui.drawOverlay(clicks)
+	local overlay = clicks.overlay
+	clicks.overlay = nil
+	if not overlay then
+		return
+	end
+	local rowH = 30
+	local h = #overlay.options * rowH + 8
+	-- Any click elsewhere closes it (this area is under the options, which come later).
+	clicks:add({ x = -10000, y = -10000, w = 20000, h = 20000 }, function() openDropdown = nil end)
+	SetDrawLayer(nil, 90)
+	theme.box(overlay.x, overlay.y, overlay.w, h, colors.panel, colors.accent, 8)
+	for index, option in ipairs(overlay.options) do
+		local ry = overlay.y + 4 + (index - 1) * rowH
+		local isSelected = option == overlay.selected
+		if isSelected or clicks:hovered(overlay.x + 4, ry, overlay.w - 8, rowH) then
+			theme.rect(overlay.x + 4, ry, overlay.w - 8, rowH, isSelected and "3A2C0E" or colors.track, 6)
+		end
+		theme.text(overlay.x + 14, ry + 7, 14, "UI", isSelected and colors.accentText or colors.text, option)
+		clicks:add({ x = overlay.x + 4, y = ry, w = overlay.w - 8, h = rowH }, function()
+			openDropdown = nil
+			overlay.onSelect(option)
+		end)
+	end
+	SetDrawLayer(nil, 0)
+end
+
 -- Whether a PoB control hangs (through its anchor chain) off `target`: used to keep one of
 -- PoB's editors on screen while the rest of its screen is hidden.
 function ui.anchoredTo(control, target)

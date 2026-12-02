@@ -170,7 +170,6 @@ function trade.open(build, slotName, item)
 		links = links >= 5 and links or nil,
 		requireLinks = links >= 5,
 		strictness = 80,
-		leagueIndex = 1,
 	}
 end
 
@@ -315,9 +314,22 @@ function trade.statsReady()
 	return statIndex.byText ~= nil, statIndex.error
 end
 
-function trade.league(state)
+-- One league for every search in the app; the trade site's first (the current league) until
+-- one is picked.
+local pickedLeague
+
+function trade.league()
 	local list = leagues.list or { "Standard" }
-	return list[math.min(state.leagueIndex, #list)]
+	for _, name in ipairs(list) do
+		if name == pickedLeague then
+			return name
+		end
+	end
+	return list[1]
+end
+
+function trade.setLeague(name)
+	pickedLeague = name
 end
 
 -- Registers the search with the trade API and calls back with the result page URL. Search
@@ -414,6 +426,7 @@ end
 
 local EXCHANGE_PAY_WITH = { "exalted", "divine", "chaos" }
 
+
 local function exchangeSearch(state, id, status, callback)
 	local game = IS_POE2 and "trade2" or "trade"
 	local realmPath = IS_POE2 and "/poe2" or ""
@@ -423,56 +436,29 @@ local function exchangeSearch(state, id, status, callback)
 	launch:DownloadPage(api, function(response, errMsg)
 		local data = response and response.body and dkjson.decode(response.body)
 		local url = "https://www.pathofexile.com/" .. game .. "/exchange" .. realmPath .. "/" .. league .. (data and data.id and ("/" .. data.id) or "")
-		callback(data, errMsg, url, response and response.body or "")
+		callback(data, errMsg, url)
 	end, { header = "Content-Type: application/json", body = dkjson.encode(query) })
 end
 
--- Prices on the bulk exchange for `state.want` (an item name), cheapest first, one item each.
--- Sellers online first; with none, offline ones (state.prices.offline). Sets state.prices as
--- trade.checkPrices does.
-function trade.exchangePrices(state)
-	state.prices = { loading = true }
-	withExchangeId(state.want, function(id)
+-- Opens the bulk exchange's search for an item name (PoE2 runes, soul cores). The exchange
+-- search needs the API; when it fails, the item search with the name in the link (?q=).
+function trade.openExchange(name)
+	local state = { }
+	local function fallback()
+		state.customQuery = { query = { status = { option = "any" }, type = name }, sort = { price = "asc" } }
+		OpenURL(trade.url(state))
+	end
+	withExchangeId(name, function(id)
 		if not id then
-			state.prices = { error = "Not on the trade site's exchange." }
-			return
+			return fallback()
 		end
-		local function search(status)
-			exchangeSearch(state, id, status, function(data, errMsg, url, body)
-				local results = data and data.result
-				if not results then
-					state.prices = { error = "Search failed: " .. tostring(data and data.error and data.error.message or errMsg), url = url }
-					return
-				end
-				if next(results) == nil and status == "online" then
-					return search("any")
-				end
-				-- The site sorts by value across currencies, as the keys' order in its JSON object
-				-- (lost when decoded): read back from the text.
-				local offers, order, seen = { }, { }, { }
-				for key in body:gmatch('"(%x+)":{"id":"') do
-					if results[key] and not seen[key] then
-						seen[key] = true
-						table.insert(order, key)
-					end
-				end
-				for _, key in ipairs(order) do
-					local entry = results[key]
-					for _, offer in ipairs(entry.listing and entry.listing.offers or { }) do
-						local pay, get = offer.exchange, offer.item
-						if pay and get and (get.amount or 0) > 0 then
-							table.insert(offers, { amount = pay.amount / get.amount, currency = pay.currency })
-						end
-					end
-				end
-				local list = { }
-				for _, offer in ipairs(offers) do
-					table.insert(list, formatPrice(offer))
-				end
-				state.prices = { total = data.total or #list, list = list, url = url, offline = status ~= "online" }
-			end)
-		end
-		search("online")
+		exchangeSearch(state, id, "online", function(data, _, url)
+			if data and data.id then
+				OpenURL(url)
+			else
+				fallback()
+			end
+		end)
 	end)
 end
 
@@ -738,7 +724,7 @@ function trade.draw(state, screenW, screenH)
 			if cx > rightX and cx + theme.width(14, "UI", label) + 28 > rightX + cardW then
 				cx, cy = rightX, cy + 40
 			end
-			cx = chip(buttons, cx, cy, label, state.leagueIndex == index, function() state.leagueIndex = index end)
+			cx = chip(buttons, cx, cy, label, trade.league() == label, function() trade.setLeague(label) end)
 		end
 	else
 		theme.text(rightX, cy + 8, 14, "UI", colors.muted, "Loading leagues...")
