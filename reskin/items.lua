@@ -523,6 +523,24 @@ local function drawDoll(itemsTab, groups, x, y, width, impacts)
 	local cell = math.min(DOLL_MAX_CELL, math.floor((width - DOLL_GAP * (DOLL_COLUMNS - 1)) / DOLL_COLUMNS))
 	local step = cell + DOLL_GAP
 	local left = x + math.floor((width - (DOLL_COLUMNS * step - DOLL_GAP)) / 2)
+	-- Weapon sets, as in the game: I / II above each weapon column.
+	local second = itemsTab.activeItemSet.useSecondWeaponSet == true
+	for _, column in ipairs({ 0, 6 }) do
+		local px = left + column * step + (2 * step - DOLL_GAP) / 2 - 38
+		for index, label in ipairs({ "I", "II" }) do
+			local active = (index == 2) == second
+			local bx = px + (index - 1) * 40
+			theme.box(bx, y, 36, 26, active and "3A2C0E" or (hovered(bx, y, 36, 26) and colors.track or colors.tile), active and colors.accent or "3D4B7A", 6)
+			theme.text(bx + 18, y + 5, 14, "UI BOLD", active and colors.accentText or colors.muted, label, "CENTER_X")
+			addButton({ x = bx, y = y, w = 36, h = 26 }, function()
+				local button = itemsTab.controls["weaponSwap" .. index]
+				if button and button.onClick and not active then
+					button.onClick()
+				end
+			end)
+		end
+	end
+	y = y + 34
 	local leftover = { }
 	for _, slot in ipairs(groups.gear) do
 		local area = dollArea(slot)
@@ -548,28 +566,64 @@ local function drawDoll(itemsTab, groups, x, y, width, impacts)
 	return y + 12, leftover
 end
 
-local JEWEL_KINDS = { cluster = "Cluster jewel", timeless = "Timeless jewel" }
-
--- Jewels socketed in the passive tree, as cards like the gear (same order as the jewel finder).
+-- Jewels socketed in the passive tree (same order as the jewel finder).
 local function jewelSlots(build)
-	local slots, subtitles = { }, { }
+	local slots = { }
 	for _, entry in ipairs(jewels.collect(build)) do
-		local slot = build.itemsTab.sockets[entry.nodeId]
-		table.insert(slots, slot)
-		table.insert(subtitles, JEWEL_KINDS[entry.kind] or entry.item.baseName)
+		table.insert(slots, build.itemsTab.sockets[entry.nodeId])
 	end
-	return slots, subtitles
+	return slots
 end
 
-local function drawJewels(build, slots, subtitles, x, y, width, columns, impacts)
-	if #slots == 0 then
+local JEWEL_GROUPS = {
+	{ kind = "cluster", title = "Cluster jewels" },
+	{ kind = "timeless", title = "Timeless jewels" },
+	{ kind = "other", title = "Base jewels" },
+}
+local JEWEL_SQUARE, JEWEL_COLUMN = 64, 84
+
+-- Jewels in the tree as in poe.ninja: grouped by kind, a square with the jewel's art and its
+-- name under it; hover for the jewel, click for its details.
+local function drawJewels(build, x, y, width, impacts)
+	local list = jewels.collect(build)
+	if #list == 0 then
 		return y
 	end
+	theme.text(x, y, 17, "UI BOLD", colors.text, "Jewels in your tree")
 	local label = "Find jewels on trade"
 	ui.button(clicks, x + width - ui.buttonWidth(label), y - 6, label, false, function()
 		jewels.open(state.build, nil, state.actions.findOnTrade)
 	end)
-	return drawCardGrid(build.itemsTab, "Jewels in your tree", slots, x, y, width, columns, CARD_HEIGHT, impacts, subtitles)
+	y = y + 36
+	local gx, rowTop, rowBottom = x, y, y
+	for _, group in ipairs(JEWEL_GROUPS) do
+		local entries = { }
+		for _, entry in ipairs(list) do
+			if entry.kind == group.kind then
+				table.insert(entries, entry)
+			end
+		end
+		if #entries > 0 then
+			local groupW = math.max(#entries * JEWEL_COLUMN, theme.width(12, "UI BOLD", group.title:upper()) + 12)
+			if gx > x and gx + groupW > x + width then
+				gx, rowTop = x, rowBottom + 12
+			end
+			theme.text(gx, rowTop, 12, "UI BOLD", colors.faint, group.title:upper())
+			local columnBottom = rowTop
+			for index, entry in ipairs(entries) do
+				local slot = build.itemsTab.sockets[entry.nodeId]
+				local sx, sy = gx + (index - 1) * JEWEL_COLUMN, rowTop + 22
+				drawDollSlot(build.itemsTab, slot, sx, sy, JEWEL_SQUARE, JEWEL_SQUARE, impacts, JEWEL_SQUARE)
+				-- A rare still called PoB's default "New Item" says more by its base.
+				local name = itemName(entry.item) == "New Item" and entry.item.baseName or itemName(entry.item)
+				local nameH = ui.wrapped(sx + JEWEL_SQUARE / 2, sy + JEWEL_SQUARE + 4, 11, "UI", colors.muted, name, JEWEL_COLUMN - 8, 13, "CENTER_X")
+				columnBottom = math.max(columnBottom, sy + JEWEL_SQUARE + 4 + nameH)
+			end
+			rowBottom = math.max(rowBottom, columnBottom)
+			gx = gx + groupW + 24
+		end
+	end
+	return rowBottom + 24
 end
 
 -- False when the build ignores attribute requirements, or replaces them (Omniscience).
@@ -634,20 +688,16 @@ local function drawItemSetMenu(itemsTab, x, y)
 end
 
 local function drawToolbar(itemsTab, x, y, width)
-	local cx = x
 	local multipleSets = #itemsTab.itemSetOrderList > 1
-	cx = cx + toolbarButton(cx, y, "Item set: " .. itemSetTitle(itemsTab) .. (multipleSets and "  v" or ""), false, function()
+	-- Spaces leave room for the dropdown triangle, drawn as on the other dropdowns.
+	local setLabel = "Item set: " .. itemSetTitle(itemsTab) .. (multipleSets and "      " or "")
+	local setW = toolbarButton(x, y, setLabel, false, function()
 		state.setMenuOpen = multipleSets and not state.setMenuOpen
-	end) + 8
-	local second = itemsTab.activeItemSet.useSecondWeaponSet
-	for index, label in ipairs({ "Weapons I", "Weapons II" }) do
-		local active = (index == 2) == (second == true)
-		cx = cx + toolbarButton(cx, y, label, active, function()
-			local button = itemsTab.controls["weaponSwap" .. index]
-			if button and button.onClick and not active then
-				button.onClick()
-			end
-		end) + 4
+	end)
+	if multipleSets then
+		local ax, ay = x + setW - 22, y + 13
+		theme.fill(colors.muted)
+		DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
 	end
 	local rx = x + width
 	local tools = {
@@ -1594,7 +1644,7 @@ function items.draw(build, viewport, gearImpact)
 	theme.rect(viewport.x, viewport.y, viewport.width, viewport.height, colors.ground)
 	local mainW = viewport.width - DETAIL_WIDTH
 	local groups = slotGroups(itemsTab)
-	local jewelList, jewelSubtitles = jewelSlots(build)
+	local jewelList = jewelSlots(build)
 	state.selected = state.selected or (groups.gear[1] and groups.gear[1].slotName)
 	-- Measured a few per frame, gear first.
 	local names = { }
@@ -1620,7 +1670,7 @@ function items.draw(build, viewport, gearImpact)
 	ly, leftover = drawDoll(itemsTab, groups, PAD, ly, width, impacts)
 	ly = drawCardGrid(itemsTab, "More gear", leftover, PAD, ly, width, columns, CARD_HEIGHT, impacts)
 	ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, columns, SMALL_CARD_HEIGHT, impacts)
-	ly = drawJewels(build, jewelList, jewelSubtitles, PAD, ly, width, columns, impacts)
+	ly = drawJewels(build, PAD, ly, width, impacts)
 	drawingIn(0, 0, nil)
 	SetViewport()
 	state.listRect = listRect

@@ -10,8 +10,8 @@ local colors = theme.colors
 
 local loadouts = { }
 
-local MENU_WIDTH = 420
-local ROW_HEIGHT = 30
+local MENU_WIDTH = 520
+local ROW_HEIGHT = 48
 local MAX_ROWS = 18
 
 local PARTS = {
@@ -123,6 +123,47 @@ function loadouts.drawButton(build, x, y, w, h)
 	end)
 end
 
+-- What a step holds, for reading a guide's progression: "92 passives · 14 items · Raging
+-- Spirits, Volcano, Skeletal Snipers".
+local function stepSummary(build, step)
+	local parts = { }
+	local spec = step.tree and build.treeTab.specList[step.tree]
+	if spec then
+		local count = 0
+		for _, node in pairs(spec.allocNodes or { }) do
+			if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+				count = count + 1
+			end
+		end
+		table.insert(parts, count .. " passives")
+	end
+	local itemSet = step.items and build.itemsTab.itemSets[step.items]
+	if itemSet then
+		local count = 0
+		for slotName, slot in pairs(itemSet) do
+			if type(slot) == "table" and (slot.selItemId or 0) > 0 and not tostring(slotName):find("Swap") then
+				count = count + 1
+			end
+		end
+		table.insert(parts, count .. " items")
+	end
+	local skillSet = step.skills and build.skillsTab.skillSets[step.skills]
+	if skillSet then
+		local skills = { }
+		for _, group in ipairs(skillSet.socketGroupList or { }) do
+			local first = group.gemList and group.gemList[1]
+			local name = first and (first.gemData and first.gemData.name or first.nameSpec)
+			if name and name ~= "" and #skills < 4 then
+				table.insert(skills, name)
+			end
+		end
+		if #skills > 0 then
+			table.insert(parts, table.concat(skills, ", "))
+		end
+	end
+	return table.concat(parts, "  ·  ")
+end
+
 local function drawPartTags(step, x, y)
 	for _, part in ipairs(PARTS) do
 		local has = step[part.key] ~= nil
@@ -156,8 +197,9 @@ function loadouts.drawMenu(build)
 			theme.rect(rect.x, rect.y, rect.w, rect.h, active and "3A2C0E" or colors.tile, 6)
 		end
 		local tagsW = 196
-		ui.fitted(rect.x + 8, ry + 7, 14, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, step.name, rect.w - tagsW - 20)
-		drawPartTags(step, rect.x + rect.w - tagsW, ry + 6)
+		ui.fitted(rect.x + 8, ry + 6, 14, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, step.name, rect.w - tagsW - 20)
+		drawPartTags(step, rect.x + rect.w - tagsW, ry + 5)
+		ui.fitted(rect.x + 8, ry + 26, 12, "UI", colors.muted, stepSummary(build, step), rect.w - 20)
 		clicks:add(rect, function()
 			loadouts.apply(build, step)
 			state.open = false

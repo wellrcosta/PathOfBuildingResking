@@ -167,7 +167,8 @@ end
 
 -- Draws `text` in a fixed-size spot without cutting it: shrunk to fit `width` on one line;
 -- with `twoLines` (the spot has room for two), wrapped onto two lines at the largest size
--- that fits rather than shrunk below 13 px. Cut only as a last resort, at 11 px.
+-- that fits rather than shrunk below 13 px. When one line can't hold it even at 11 px, it
+-- goes on two lines (or more) instead of being cut.
 local function twoLineFit(x, y, size, font, color, text, width, align)
 	for lineSize = math.min(size, 13), 11, -1 do
 		local lines = theme.wrap(lineSize, font, text, width)
@@ -187,11 +188,14 @@ function ui.fitted(x, y, size, font, color, text, width, align, twoLines)
 		theme.text(x, y + (size - fittedSize) / 2, fittedSize, font, color, text, align)
 		return
 	end
-	if twoLines and twoLineFit(x, y, size, font, color, text, width, align) then
+	-- Never cut: two lines, and when even that is not enough, every line it takes.
+	if twoLineFit(x, y, size, font, color, text, width, align) then
 		return
 	end
-	fittedSize = ui.shrink(size, font, text, width, 11)
-	theme.text(x, y + (size - fittedSize) / 2, fittedSize, font, color, ui.fit(fittedSize, font, text, width), align)
+	local lines = theme.wrap(11, font, text, width)
+	for index, line in ipairs(lines) do
+		theme.text(x, y + (index - 1) * 13, 11, font, color, line, align)
+	end
 end
 
 -- Text cut to fit a width, ending in "..." when it had to be cut.

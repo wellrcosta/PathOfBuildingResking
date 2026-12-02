@@ -104,6 +104,12 @@ function art.image(item)
 	return path and imageFor(path)
 end
 
+-- A gem's art, by name (PoE1 names its supports' items "... Support").
+function art.gem(name)
+	local path = name and (paths.bases[name] or paths.bases[name .. " Support"])
+	return path and imageFor(path)
+end
+
 -- A rune's or soul core's art, by name (PoE2 sockets).
 function art.rune(name)
 	local path = name and paths.bases[name]
@@ -116,17 +122,19 @@ function art.draw(image, x, y, w, h)
 	if imageW == 0 or imageH == 0 then
 		return
 	end
-	-- PoE1 flask art is a strip of three layers (glass, outline, liquid); the game draws the
-	-- liquid with the glass over it.
-	local isFlaskStrip = h > w and imageW >= imageH * 1.4
-	if isFlaskStrip then
+	-- PoE1 flask and skill gem art are strips of three layers (glass or setting, outline,
+	-- liquid or gem): the game draws the third with the first over it. Flask strips are 1.5:1
+	-- (three 1x2 frames, in a tall slot), gem strips 3:1; a 2:1 belt is a plain image.
+	local ratio = imageW / imageH
+	local isStrip = math.abs(ratio - 3) < 0.2 or (h > w and math.abs(ratio - 1.5) < 0.2)
+	if isStrip then
 		imageW = imageW / 3
 	end
 	local scale = math.min(w / imageW, h / imageH)
 	local drawW, drawH = imageW * scale, imageH * scale
 	local left, top = x + (w - drawW) / 2, y + (h - drawH) / 2
 	SetDrawColor(1, 1, 1, 1)
-	if isFlaskStrip then
+	if isStrip then
 		DrawImage(image, left, top, drawW, drawH, 2 / 3, 0, 1, 1)
 		DrawImage(image, left, top, drawW, drawH, 0, 0, 1 / 3, 1)
 	else

@@ -3,6 +3,8 @@
 -- PoE1's and PoE2's Modules/Build.lua; when upstream renames something, fix it here.
 
 local theme = require("reskin.theme")
+local maxroll = require("reskin.maxroll")
+local treeinfo = require("reskin.treeinfo")
 require("reskin.style").apply({ 0x0D / 255, 0x12 / 255, 0x26 / 255 })
 require("reskin.controls").apply()
 
@@ -181,6 +183,19 @@ local function buildInfo(build, output)
 	info.minionIsAttack = minionSkill and isAttack(minionSkill) or false
 	local ok, flag = pcall(function() return env.modDB:Flag(nil, "ChaosInoculation") end)
 	info.chaosInoculation = (ok and flag) or ((output.Life or 0) <= 1 and output.ChaosMaximumHitTaken == math.huge)
+	-- Who reserves each pool (named in the "you reserve more than you have" warning).
+	info.reservers = { }
+	-- Reservation breakdowns are built by the Calcs pass (calcsEnv), not the main one.
+	local calcsEnv = build.calcsTab.calcsEnv
+	for _, pool in ipairs({ "Life", "Mana", "Spirit" }) do
+		local breakdown = calcsEnv and calcsEnv.player.breakdown and calcsEnv.player.breakdown[pool .. "Reserved"]
+		local names = { }
+		for _, reservation in ipairs(breakdown and breakdown.reservations or { }) do
+			local total = tonumber(reservation.total)
+			table.insert(names, reservation.skillName .. (total and (" " .. theme.number(total)) or ""))
+		end
+		info.reservers[pool] = names
+	end
 	return info
 end
 
@@ -582,10 +597,22 @@ function buildMode:OnFrame(inputEvents)
 		end
 	end
 	if self.viewMode == "TREE" then
+		treeinfo.input(inputEvents)
 		focus.treeInput(inputEvents)
 	end
 	originalOnFrame(self, inputEvents)
+	maxroll.afterOpen(self)
 	shell.draw(self)
+	if self.viewMode == "TREE" then
+		local viewport = tabViewport()
+		SetDrawLayer(1, 0)
+		local ok, err = pcall(treeinfo.draw, self, { x = viewport.x, y = viewport.y, w = shell.TREE_INFO_WIDTH, h = viewport.height }, shell.treeViewport())
+		if not ok then
+			SetViewport()
+			reportError("Tree highlights", err)
+		end
+		SetDrawLayer(0, 0)
+	end
 	local view = self.viewMode
 	if view ~= lastView then
 		scroll, lastView = 0, view

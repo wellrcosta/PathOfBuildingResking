@@ -218,11 +218,35 @@ local function drawLinks(row, x, y)
 	end
 end
 
-local function drawToolbar(x, y, width)
+-- A guide copied from a web page (Mobalytics, a forum post...): added to the end of the notes,
+-- where headings and gem / unique names are picked out like the rest.
+local function pasteGuide(build)
+	local text = Paste()
+	local edit = build.notesTab and build.notesTab.controls.edit
+	if not edit or not text or not text:match("%S") then
+		state.pasteStatus = "The clipboard is empty: select the guide's text in your browser and copy it first."
+		return
+	end
+	text = text:gsub("\r\n", "\n"):gsub("\r", "\n"):gsub("•%s*", "- "):gsub("\n[ \t]+\n", "\n\n"):gsub("\n\n\n+", "\n\n")
+	local current = edit.buf or ""
+	edit:SetText(current:match("%S") and (current .. "\n\n" .. text) or text)
+	state.pasteStatus = "Guide added to the notes."
+end
+
+local function drawToolbar(build, x, y, width)
 	local label = state.editing and "Done" or "Edit notes"
-	ui.button(clicks, x + width - ui.buttonWidth(label), y, label, state.editing, function()
+	local editW = ui.buttonWidth(label)
+	ui.button(clicks, x + width - editW, y, label, state.editing, function()
 		state.editing = not state.editing
 	end)
+	if not state.editing then
+		local pasteLabel = "Paste a guide"
+		ui.button(clicks, x + width - editW - 8 - ui.buttonWidth(pasteLabel), y, pasteLabel, false, function() pasteGuide(build) end)
+		if state.pasteStatus then
+			theme.text(x, y + 8, 14, "UI", colors.accentText, state.pasteStatus)
+			return
+		end
+	end
 	if not state.editing then
 		theme.text(x, y + 8, 14, "UI", colors.muted, "Hover a block of text to copy it. Links open in your browser.")
 	end
@@ -289,7 +313,7 @@ end
 function notes.draw(build, area)
 	clicks:reset()
 	SetDrawLayer(1, 1)
-	drawToolbar(area.x, area.y, area.width)
+	drawToolbar(build, area.x, area.y, area.width)
 	if state.editing then
 		SetDrawLayer(5, 0)
 		return

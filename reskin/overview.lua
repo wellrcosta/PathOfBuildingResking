@@ -157,7 +157,8 @@ local function insights(output, info)
 			table.insert(list, {
 				kind = "bad",
 				title = "You reserve more " .. pool:lower() .. " than you have",
-				text = string.format("Reservations exceed your %s by %s. In game some of your auras or buffs won't turn on.", pool:lower(), theme.number(-free)),
+				text = string.format("Reservations exceed your %s by %s. In game some of your auras or buffs won't turn on.", pool:lower(), theme.number(-free))
+					.. (#(info.reservers and info.reservers[pool] or { }) > 0 and (" Reserving: " .. table.concat(info.reservers[pool], ", ") .. ".") or ""),
 			})
 		end
 	end

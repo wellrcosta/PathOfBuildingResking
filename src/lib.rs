@@ -83,7 +83,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 35] = [
+const RESKIN_MODULES: [(&str, &str); 39] = [
     ("reskin.theme", include_str!("../reskin/theme.lua")),
     ("reskin.guide", include_str!("../reskin/guide.lua")),
     ("reskin.assumptions", include_str!("../reskin/assumptions.lua")),
@@ -117,6 +117,10 @@ const RESKIN_MODULES: [(&str, &str); 35] = [
     ("reskin.notes", include_str!("../reskin/notes.lua")),
     ("reskin.art", include_str!("../reskin/art.lua")),
     ("reskin.runes", include_str!("../reskin/runes.lua")),
+    ("reskin.maxroll", include_str!("../reskin/maxroll.lua")),
+    ("reskin.treeinfo", include_str!("../reskin/treeinfo.lua")),
+    ("reskin.mobalytics", include_str!("../reskin/mobalytics.lua")),
+    ("reskin.maxroll_poe2", include_str!("../reskin/maxroll_poe2.lua")),
     ("reskin.art_poe1", include_str!("../reskin/art_poe1.lua")),
     ("reskin.art_poe2", include_str!("../reskin/art_poe2.lua")),
 ];
@@ -668,6 +672,37 @@ mod tests {
     }
 
     #[test]
+    fn maxroll_links_and_mod_rolls() {
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
+        for (name, source) in RESKIN_MODULES {
+            preload.set(name, lua.load(source).into_function().unwrap()).unwrap();
+        }
+        lua.load(
+            r#"
+            package.loaded["dkjson"] = {}
+            local maxroll = require("reskin.maxroll")
+            assert(select(2, maxroll.parse("https://maxroll.gg/poe2/planner/lo2p80kj")) == "lo2p80kj")
+            assert(maxroll.parse(" https://maxroll.gg/poe2/build-guides/some-guide ") == "guide")
+            assert(maxroll.parse("https://pobb.in/abc") == nil)
+            local function fill(line, rolls) return maxroll.fillRanges(line, rolls, {}) end
+            assert(fill("+(85-99) to maximum Life", { 92 }) == "+92 to maximum Life")
+            -- Each range takes the roll inside it, whatever their order.
+            assert(fill("Adds (10-15) to (30-40) Fire Damage", { 35, 12 }) == "Adds 12 to 35 Fire Damage")
+            -- No roll fits: the middle of the range.
+            assert(fill("(20-30)% increased Spell Damage", {}) == "25% increased Spell Damage")
+            -- What the Mobalytics bookmarklet copies is recognised; a build code isn't.
+            local mobalytics = require("reskin.mobalytics")
+            assert(mobalytics.matches('{"pobReskin":"mobalytics","url":"x","doc":{}}'))
+            assert(not mobalytics.matches("eNrtPWlz2ziyn0e"))
+            assert(mobalytics.bookmarklet:sub(1, 11) == "javascript:")
+            "#,
+        )
+        .exec()
+        .unwrap();
+    }
+
+    #[test]
     fn sidebar_titles_and_guide_ordering() {
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         setup_shared(&lua, Path::new(".")).unwrap();
@@ -697,6 +732,8 @@ mod tests {
             assert(#titled == #lines + 3)
 
             package.loaded["reskin.assumptions"] = {}
+            package.loaded["reskin.maxroll"] = {}
+            package.loaded["reskin.mobalytics"] = {}
             local guide = require("reskin.guide")
             local analysis = {
                 rows = {

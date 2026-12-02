@@ -3,6 +3,8 @@
 -- build by changing only that one thing (the guide's assumptions, one item slot, the tree).
 
 local theme = require("reskin.theme")
+local maxroll = require("reskin.maxroll")
+local mobalytics = require("reskin.mobalytics")
 local assumptions = require("reskin.assumptions")
 local compare = require("reskin.guide_compare")
 local ui = require("reskin.ui")
@@ -57,6 +59,16 @@ function guide.fetch(text, onDone)
 	text = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if text == "" then
 		return onDone(nil, "The clipboard is empty. Copy the guide's build code or link first.")
+	end
+	-- Maxroll guides and planners, Mobalytics guides copied by the bookmarklet: converted by the
+	-- reskin (most have no PoB export).
+	local function converted(xmlText, nameOrError)
+		onDone(xmlText, not xmlText and nameOrError or nil)
+	end
+	if maxroll.parse(text) then
+		return maxroll.fetch(text, converted)
+	elseif mobalytics.matches(text) then
+		return mobalytics.convert(text, converted)
 	end
 	for _, site in ipairs(buildSites.websiteList) do
 		if text:match(site.matchURL) then

@@ -114,6 +114,15 @@ function shell.viewport()
 	}
 end
 
+-- The passive tree leaves room on its left for its highlights column (reskin/treeinfo.lua).
+shell.TREE_INFO_WIDTH = 300
+
+function shell.treeViewport()
+	local viewport = shell.viewport()
+	viewport.x, viewport.width = viewport.x + shell.TREE_INFO_WIDTH, viewport.width - shell.TREE_INFO_WIDTH
+	return viewport
+end
+
 local function hit(button, x, y)
 	return x >= button.x and y >= button.y and x < button.x + button.w and y < button.y + button.h
 end
@@ -319,6 +328,33 @@ local function layoutPanel(build)
 	if c.mainSkillMinion then
 		c.mainSkillMinion.width = PANEL_CONTROL_WIDTH - 122
 	end
+	-- The main skill's dropdowns, labelled: "Twister / Twister / Twister" alone didn't say
+	-- which is the group, the skill and its part.
+	-- The whole chain under them moves right with the first; every row is narrowed to fit.
+	local labelW = 58
+	c.mainSocketGroup.x = labelW
+	local LABELS = {
+		{ "mainSocketGroup", "Group" }, { "mainSkill", "Skill" }, { "statSet", "Stat set" }, { "mainSkillPart", "Part" },
+		{ "mainSkillMinion", "Minion" }, { "mainSkillMinionSkill", "Its skill" }, { "mainSkillMinionSkillStatSet", "Stat set" },
+	}
+	for _, entry in ipairs(LABELS) do
+		local drop = c[entry[1]]
+		if drop then
+			drop.width = PANEL_CONTROL_WIDTH - labelW
+			local classDraw = drop.Draw
+			drop.Draw = function(self, ...)
+				if entry[1] == "mainSkillMinion" then
+					-- Room for "Manage Spectres..." / "Manage Beasts..." only when one is shown.
+					local library = (c.mainSkillMinionLibrary and c.mainSkillMinionLibrary:IsShown())
+						or (c.mainSkillBeastLibrary and c.mainSkillBeastLibrary:IsShown())
+					self.width = PANEL_CONTROL_WIDTH - labelW - (library and 122 or 0)
+				end
+				local x, y = self:GetPos()
+				theme.text(x - labelW, y + 3, 13, "UI", colors.muted, entry[2])
+				return classDraw(self, ...)
+			end
+		end
+	end
 	c.statBox.shown = false
 	-- PoB shows its warnings again after every calculation (at the old stat list's bottom):
 	-- the panel has its own line for them instead.
@@ -331,8 +367,9 @@ local function redirectTabs(build)
 		local tab = build[field]
 		if tab then
 			local classDraw = tab.Draw
+			local viewportFor = field == "treeTab" and shell.treeViewport or shell.viewport
 			tab.Draw = function(self, _, inputEvents)
-				return classDraw(self, shell.viewport(), inputEvents)
+				return classDraw(self, viewportFor(), inputEvents)
 			end
 		end
 	end
@@ -482,7 +519,13 @@ local function panelRows(output)
 		end
 	end
 	local damage = output.CombinedDPS or output.TotalDPS
-	add("Damage per second", damage and theme.number(damage), "Damage")
+	-- Minion builds: the minions' damage, as on the Overview.
+	local minion = type(output.Minion) == "table" and (output.Minion.CombinedDPS or output.Minion.TotalDPS)
+	if minion and minion > (damage or 0) then
+		add("Minion damage per second", theme.number(minion), "MinionDamage")
+	else
+		add("Damage per second", damage and theme.number(damage), "Damage")
+	end
 	add("Crit chance", output.CritChance and theme.percent(output.CritChance), "CritChance")
 	add("Effective hit pool", output.TotalEHP and theme.number(output.TotalEHP), "EHP")
 	add("Life", output.Life and theme.number(output.Life), "Life")

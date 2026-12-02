@@ -5,6 +5,7 @@
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
+local art = require("reskin.art")
 local sources = require("reskin.sources")
 local poe2 = require("reskin.poe2")
 local focus = require("reskin.focus")
@@ -394,11 +395,17 @@ local function drawGroupCard(build, entry, x, y, width)
 		titleWidth = titleWidth - 60
 	end
 	ui.fitted(x + 14, y + 10, 15, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(group), titleWidth)
-	-- One dot per gem, in its color: supports smaller than skills.
+	-- One icon per gem (its art; a dot in its color until the art is there): supports smaller.
 	local dx = x + 14
 	for _, gem in ipairs(group.gemList) do
-		local size = isSupport(gem) and 8 or 12
-		theme.rect(dx, y + 40 - size / 2, size, size, gemColor(gem), size / 2)
+		local support = isSupport(gem)
+		local image = art.gem(gem.gemData and gem.gemData.name or gem.nameSpec)
+		local size = image and (support and 16 or 20) or (support and 8 or 12)
+		if image then
+			art.draw(image, dx, y + 40 - size / 2, size, size)
+		else
+			theme.rect(dx, y + 40 - size / 2, size, size, gemColor(gem), size / 2)
+		end
 		dx = dx + size + 5
 	end
 	ui.fitted(dx + 6, y + 33, 13, "UI", colors.muted, groupMeta(build, group), x + width - dx - 20)
