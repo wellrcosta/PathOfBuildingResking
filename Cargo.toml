@@ -16,6 +16,9 @@ ureq = { version = "3.5.2", features = ["brotli"] }
 fontdue = "0.9.5"
 tar = { version = "0.4.46", default-features = false }
 sha2 = "0.11.3"
+# Copy to the OS clipboard: miniquad's doesn't reach other apps on X11/XWayland (it refuses
+# TARGETS requests) nor on Windows (it opens the clipboard without a window).
+arboard = { version = "3.7.0", default-features = false }
 
 [profile.dev.package."*"]
 # Image decoding and LuaJIT are painfully slow unoptimized.

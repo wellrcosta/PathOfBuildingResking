@@ -449,7 +449,7 @@ pub fn register(lua: &Lua) -> Result<()> {
     g.set(
         "Copy",
         lua.create_function(|_, text: String| {
-            window::clipboard_set(&text);
+            copy_to_clipboard(&text);
             Ok(())
         })?,
     )?;
@@ -603,5 +603,25 @@ mod tests {
         lua.load("SetDrawColor(0.25, 0.5, 0.75, 0.5) local r, g, b, a = GetDrawColor() assert(r == 0.25 and g == 0.5 and b == 0.75 and a == 0.5)")
             .exec()
             .unwrap();
+    }
+}
+
+thread_local! {
+    // Kept alive: on X11 the owner of the copied text serves it to other apps until replaced.
+    static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Puts text on the OS clipboard (see Cargo.toml for why not miniquad's). Falls back to
+/// miniquad's when the system clipboard can't be opened.
+fn copy_to_clipboard(text: &str) {
+    let copied = CLIPBOARD.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = arboard::Clipboard::new().ok();
+        }
+        slot.as_mut().is_some_and(|clipboard| clipboard.set_text(text).is_ok())
+    });
+    if !copied {
+        window::clipboard_set(text);
     }
 }
