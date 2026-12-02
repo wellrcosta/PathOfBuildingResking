@@ -246,12 +246,15 @@ end
 
 local function specXml(variant, title, classInfo, treeVersion, jewelItems)
 	local passives = variant.passiveTree or { }
-	local nodes, ascendancy = { }, false
+	local nodes, ascendancy, added = { }, false, { }
 	local weaponSets = { { }, { } }
+	-- Mobalytics can list a node in the main tree and in a weapon set's: it is a main node (as a
+	-- weapon set node it would cut the path, PoB keeps the two sets' nodes apart).
 	local function addAll(section, list)
 		for _, slug in ipairs(section and section.selectedSlugs or { }) do
 			local id = nodeId(slug)
-			if id then
+			if id and not added[id] then
+				added[id] = true
 				table.insert(nodes, tostring(id))
 				if list then
 					table.insert(list, tostring(id))
@@ -468,7 +471,9 @@ function mobalytics.buildXml(payload)
 		for _, jewel in ipairs(variant.passiveTree and variant.passiveTree.jewels or { }) do
 			jewelItems[jewel] = addItem(jewel, jewelText)
 		end
-		table.insert(specs, specXml(variant, title, classInfo, treeVersion, jewelItems))
+		-- Each stage keeps its own ascendancy (a guide can end with another one, its author's
+		-- live character).
+		table.insert(specs, specXml(variant, title, classOf(tree, { variant }) or classInfo, treeVersion, jewelItems))
 		table.insert(itemSets, "<ItemSet " .. attributes({ { "id", index }, { "title", title } }) .. ">" .. table.concat(slots) .. "</ItemSet>")
 		table.insert(skillSets, skillSetXml(index, variant, title))
 	end
