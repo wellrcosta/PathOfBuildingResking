@@ -1,10 +1,13 @@
 -- The Notes tab opens as a reader: the build's notes wrapped to the width, with PoB's colour
 -- codes applied, headings (short lines ending in ":" or all in one colour), bullets where the
--- text has them, gem / unique / passive names with PoB's tooltip on hover (the build's own gem
--- or item when it has one), links that open in the browser, a Copy button on codes (vendor regexes, build
--- codes, trade strings) and a search that keeps the matching paragraphs. "Edit notes" switches
--- to PoB's own editor.
+-- text has them, names of gems, uniques, item bases, runes and passives with PoB's tooltip on
+-- hover (the build's own gem or item when it has one) and a click that goes to them in the
+-- build, links that open in the browser, a Copy button on codes (vendor regexes, build codes,
+-- trade strings) and a search that keeps the matching paragraphs. "Edit notes" switches to
+-- PoB's own editor.
 
+local focus = require("reskin.focus")
+local popover = require("reskin.popover")
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local colors = theme.colors
@@ -98,6 +101,8 @@ end
 local GEM_COLOUR = "3CC8B4"
 local UNIQUE_COLOUR = "E0904A"
 local PASSIVE_COLOUR = "B4A0FF"
+local BASE_COLOUR = "D8D8B0"
+local RUNE_COLOUR = "9CC8E6"
 local MIN_NAME_LENGTH = 4
 local PASSIVE_TYPES = { Keystone = true, Notable = true }
 
@@ -126,7 +131,21 @@ local function names(tree)
 	for _, gem in pairs(data.gems or { }) do
 		if gem.name then
 			add(gem.name, GEM_COLOUR, "gem", gem)
+			-- PoE1 guides write supports as the game shows them: "Bonechill Support".
+			if gem.grantedEffect and gem.grantedEffect.support and not gem.name:find(" Support$") then
+				add(gem.name .. " Support", GEM_COLOUR, "gem", gem)
+			end
 		end
+	end
+	-- Item bases (how guides name the rares to look for: "Obliterator Bow"). One-word bases are
+	-- too often plain words ("Dagger"), except jewels ("Emerald").
+	for name, base in pairs(data.itemBases or { }) do
+		if name:find(" ", 1, true) or base.type == "Jewel" then
+			add(name, BASE_COLOUR, "base", name)
+		end
+	end
+	for name in pairs(data.itemMods and data.itemMods.Runes or { }) do
+		add(name, RUNE_COLOUR, "rune", name)
 	end
 	for _, item in pairs(main.uniqueDB and main.uniqueDB.list or { }) do
 		if item.title then
@@ -306,7 +325,9 @@ local function blockRows(block, width)
 	return rows
 end
 
--- A gem, unique or passive name under the cursor: underlined, its tooltip drawn after the text.
+local goTo
+
+-- A known name under the cursor: underlined, its tooltip drawn after the text; a click goes to it.
 local function drawNameHover(row, x, y)
 	for _, span in ipairs(row.names) do
 		local nx = x + theme.width(SIZE, "UI", row.plain:sub(1, span.first - 1))
@@ -315,6 +336,7 @@ local function drawNameHover(row, x, y)
 			theme.rect(nx, y + SIZE + 2, nw, 1, span.name.colour)
 			state.hoverName = { name = span.name, x = state.origin.x + nx, y = state.origin.y + y - 2, w = nw, h = LINE_HEIGHT }
 		end
+		clicks:add({ x = nx, y = y - 2, w = nw, h = LINE_HEIGHT }, function() goTo(state.build, span.name) end)
 	end
 end
 
@@ -443,15 +465,80 @@ end
 
 local gemTooltip
 
--- PoB's own tooltip for the name: the gem's, the unique's or the passive's.
+-- A rune or soul core: what it gives in each kind of item.
+local function addRuneTooltip(tooltip, runeName)
+	tooltip:AddLine(20, colorCodes.CURRENCY .. runeName)
+	tooltip:AddSeparator(10)
+	local kinds = { }
+	for kind in pairs(data.itemMods.Runes[runeName]) do
+		table.insert(kinds, kind)
+	end
+	table.sort(kinds)
+	for _, kind in ipairs(kinds) do
+		tooltip:AddLine(16, "^7In " .. kind:gsub("^%l", string.upper) .. ":")
+		for _, line in ipairs(data.itemMods.Runes[runeName][kind]) do
+			tooltip:AddLine(16, colorCodes.MAGIC .. line)
+		end
+	end
+end
+
+-- PoB's own tooltip for the name: the gem's, the item's, the rune's or the passive's.
 local function fillTooltip(build, tooltip, name)
 	if name.kind == "gem" then
 		gemTooltip = gemTooltip or LoadModule("Classes/GemTooltip")
 		gemTooltip.AddGemTooltip(tooltip, build, gemInstance(build, name.ref))
 	elseif name.kind == "unique" then
 		build.itemsTab:AddItemTooltip(tooltip, uniqueItem(build, name.ref))
+	elseif name.kind == "base" then
+		name.item = name.item or theme.newControl("Item", "Rarity: NORMAL\n" .. name.ref)
+		build.itemsTab:AddItemTooltip(tooltip, name.item)
+	elseif name.kind == "rune" then
+		addRuneTooltip(tooltip, name.ref)
 	else
 		build.treeTab.viewer:AddNodeTooltip(tooltip, name.ref, build)
+	end
+end
+
+-- The equipped slot whose item passes `matches`.
+local function equippedSlot(build, matches)
+	for slotName, slot in pairs(build.itemsTab.slots or { }) do
+		local item = build.itemsTab.items[slot.selItemId]
+		if item and matches(item) then
+			return slotName
+		end
+	end
+end
+
+local function gemGroup(build, gemData)
+	for _, group in ipairs(build.skillsTab.socketGroupList or { }) do
+		for _, gem in ipairs(group.gemList or { }) do
+			if gem.gemData == gemData then
+				return { group = group, gem = gem }
+			end
+		end
+	end
+end
+
+-- Goes to the name in the build, marked as the "where it comes from" links do: the gem on the
+-- Skills tab, the item on the Items tab, the passive centred on the tree. Nothing when the
+-- build doesn't have it (the tooltip already says what it is).
+function goTo(build, name)
+	if name.kind == "passive" then
+		return popover.go(build, { view = "TREE", node = build.spec.nodes[name.ref.id] or name.ref })
+	elseif name.kind == "gem" then
+		local found = gemGroup(build, name.ref)
+		if found then
+			build.viewMode = "SKILLS"
+			focus.set("gem", found)
+		end
+		return
+	end
+	local slotName = equippedSlot(build, function(item)
+		return (name.kind == "unique" and item.rarity == "UNIQUE" and item.title == name.ref.title)
+			or (name.kind == "base" and item.baseName == name.ref)
+	end)
+	if slotName then
+		popover.go(build, { view = "ITEMS", slotName = slotName })
 	end
 end
 
@@ -496,7 +583,7 @@ function notes.draw(build, area)
 	if state.parsedText ~= text or state.parsedNames ~= key then
 		state.parsedText, state.parsedNames, state.blocks = text, key, parseBlocks(text, tree)
 	end
-	state.origin, state.hoverName = { x = rect.x, y = rect.y + 2 }, nil
+	state.origin, state.hoverName, state.build = { x = rect.x, y = rect.y + 2 }, nil, build
 	local y = 20 - state.scroll
 	local shown = visibleBlocks(state.blocks, state.query)
 	if #shown == 0 then
