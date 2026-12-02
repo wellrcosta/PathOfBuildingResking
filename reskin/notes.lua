@@ -1,6 +1,7 @@
 -- The Notes tab opens as a reader: the build's notes wrapped to the width, with PoB's colour
 -- codes applied, headings (short lines ending in ":" or all in one colour), bullets where the
--- text has them, links that open in the browser, a Copy button on codes (vendor regexes, build
+-- text has them, gem / unique / passive names with PoB's tooltip on hover (the build's own gem
+-- or item when it has one), links that open in the browser, a Copy button on codes (vendor regexes, build
 -- codes, trade strings) and a search that keeps the matching paragraphs. "Edit notes" switches
 -- to PoB's own editor.
 
@@ -96,35 +97,45 @@ end
 
 local GEM_COLOUR = "3CC8B4"
 local UNIQUE_COLOUR = "E0904A"
+local PASSIVE_COLOUR = "B4A0FF"
 local MIN_NAME_LENGTH = 4
+local PASSIVE_TYPES = { Keystone = true, Notable = true }
 
--- Gem and unique item names from PoB's data, longest first, to colour them in the notes.
-local knownNames
+-- Gem, unique item and passive (keystone, notable) names, longest first, to colour them in the
+-- notes and show their tooltip on hover. Passives come from the build's tree.
+local knownNames, knownKey
 
-local function names()
-	if knownNames then
+-- What the names depend on: the tree, and whether PoB has finished loading its uniques.
+local function namesKey(tree)
+	return tostring(tree) .. tostring(main.uniqueDB and main.uniqueDB.loading)
+end
+
+local function names(tree)
+	if knownNames and knownKey == namesKey(tree) then
 		return knownNames
 	end
-	knownNames = { }
+	knownNames, knownKey = { }, namesKey(tree)
 	local seen = { }
-	local function add(name, colour)
+	local function add(name, colour, kind, ref)
 		local key = name:lower()
 		if #name >= MIN_NAME_LENGTH and not seen[key] then
 			seen[key] = true
-			table.insert(knownNames, { key = key, colour = colour })
+			table.insert(knownNames, { key = key, colour = colour, kind = kind, ref = ref })
 		end
 	end
 	for _, gem in pairs(data.gems or { }) do
 		if gem.name then
-			add(gem.name, GEM_COLOUR)
+			add(gem.name, GEM_COLOUR, "gem", gem)
 		end
 	end
-	for _, list in pairs(data.uniques or { }) do
-		for _, raw in ipairs(list) do
-			local name = raw:match("^%s*([^\r\n]+)")
-			if name then
-				add(name, UNIQUE_COLOUR)
-			end
+	for _, item in pairs(main.uniqueDB and main.uniqueDB.list or { }) do
+		if item.title then
+			add(item.title, UNIQUE_COLOUR, "unique", item)
+		end
+	end
+	for _, node in pairs(tree and tree.nodes or { }) do
+		if node.dn and PASSIVE_TYPES[node.type] then
+			add(node.dn, PASSIVE_COLOUR, "passive", node)
 		end
 	end
 	table.sort(knownNames, function(a, b) return #a.key > #b.key end)
@@ -136,36 +147,48 @@ local function isWordEdge(text, index)
 	return char == "" or not char:match("[%w']")
 end
 
--- Colours the gem and unique names in a line (lines with their own colour codes are kept).
-local function highlightNames(line)
-	if line:find("^", 1, true) then
-		return line
+local function overlaps(marks, first, last)
+	for _, mark in ipairs(marks) do
+		if first <= mark.last and last >= mark.first then
+			return true
+		end
 	end
-	local lower, marks = line:lower(), { }
-	for _, name in ipairs(names()) do
+	return false
+end
+
+-- Where the known names are in a lower-case text: whole words, longest name first.
+local function findMarks(lower, tree)
+	local marks = { }
+	for _, name in ipairs(names(tree)) do
 		local from = 1
 		while true do
 			local first, last = lower:find(name.key, from, true)
 			if not first then
 				break
 			end
-			local free = isWordEdge(lower, first - 1) and isWordEdge(lower, last + 1)
-			for _, mark in ipairs(marks) do
-				if first <= mark.last and last >= mark.first then
-					free = false
-				end
-			end
-			if free then
-				table.insert(marks, { first = first, last = last, colour = name.colour })
+			if isWordEdge(lower, first - 1) and isWordEdge(lower, last + 1) and not overlaps(marks, first, last) then
+				table.insert(marks, { first = first, last = last, name = name })
 			end
 			from = last + 1
 		end
 	end
+	return marks
+end
+
+-- Colours the gem, unique and passive names in a line, and returns the names found (for their
+-- tooltips). A line with its own colour codes (a guide's own highlights) keeps its colours.
+local function highlightNames(line, tree)
+	local coloured = line:find("^", 1, true) ~= nil
+	local marks = findMarks((coloured and StripEscapes(line) or line):lower(), tree)
 	table.sort(marks, function(a, b) return a.first > b.first end)
+	local found = { }
 	for _, mark in ipairs(marks) do
-		line = line:sub(1, mark.first - 1) .. "^x" .. mark.colour .. line:sub(mark.first, mark.last) .. "^x" .. colors.text .. line:sub(mark.last + 1)
+		found[mark.name] = true
+		if not coloured then
+			line = line:sub(1, mark.first - 1) .. "^x" .. mark.name.colour .. line:sub(mark.first, mark.last) .. "^x" .. colors.text .. line:sub(mark.last + 1)
+		end
 	end
-	return line
+	return line, found
 end
 
 local URL = "https?://[%w%-%._~:/%?#%[%]@!%$&'%(%)%*%+,;=%%]+"
@@ -192,7 +215,7 @@ local function isCode(plain)
 end
 
 -- Paragraphs (consecutive non-empty lines); headings and codes are blocks of their own.
-local function parseBlocks(text)
+local function parseBlocks(text, tree)
 	local blocks, current = { }, nil
 	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
 		line = line:gsub("\r", "")
@@ -211,7 +234,8 @@ local function parseBlocks(text)
 				table.insert(blocks, current)
 			end
 			local item, bullets = line:gsub("^%s*[%-%*•]+%s+", "")
-			table.insert(current.lines, { text = highlightNames(item), bullet = bullets > 0 })
+			local highlighted, found = highlightNames(item, tree)
+			table.insert(current.lines, { text = highlighted, found = found, bullet = bullets > 0 })
 			table.insert(current.plain, plain)
 		end
 	end
@@ -244,6 +268,23 @@ end
 -- Screen rows of a block, with the links on each row (positions in plain text).
 local BULLET_INDENT = 20
 
+-- Where the line's names sit in one of its rows (a name cut by the wrap has no tooltip).
+local function rowNames(plain, found)
+	local spans, lower = { }, plain:lower()
+	for name in pairs(found) do
+		local from = 1
+		while true do
+			local first, last = lower:find(name.key, from, true)
+			if not first then
+				break
+			end
+			table.insert(spans, { first = first, last = last, name = name })
+			from = last + 1
+		end
+	end
+	return spans
+end
+
 -- Lines written as list items get a bullet and a hanging indent.
 local function blockRows(block, width)
 	local rows = { }
@@ -256,10 +297,25 @@ local function blockRows(block, width)
 			for start, url in plain:gmatch("()(" .. URL .. ")") do
 				table.insert(links, { start = start, url = url })
 			end
-			table.insert(rows, { text = row, plain = plain, links = links, bullet = listed and index == 1, indent = listed and BULLET_INDENT or 0 })
+			table.insert(rows, {
+				text = row, plain = plain, links = links, names = rowNames(plain, line.found),
+				bullet = listed and index == 1, indent = listed and BULLET_INDENT or 0,
+			})
 		end
 	end
 	return rows
+end
+
+-- A gem, unique or passive name under the cursor: underlined, its tooltip drawn after the text.
+local function drawNameHover(row, x, y)
+	for _, span in ipairs(row.names) do
+		local nx = x + theme.width(SIZE, "UI", row.plain:sub(1, span.first - 1))
+		local nw = theme.width(SIZE, "UI", row.plain:sub(span.first, span.last))
+		if clicks:hovered(nx, y - 2, nw, LINE_HEIGHT) then
+			theme.rect(nx, y + SIZE + 2, nw, 1, span.name.colour)
+			state.hoverName = { name = span.name, x = state.origin.x + nx, y = state.origin.y + y - 2, w = nw, h = LINE_HEIGHT }
+		end
+	end
 end
 
 local function drawLinks(row, x, y)
@@ -357,9 +413,63 @@ local function drawBlock(block, x, y, width, viewHeight)
 			end
 			theme.text(x + row.indent, ry, SIZE, "UI", colors.text, row.text)
 			drawLinks(row, x + row.indent, ry)
+			drawNameHover(row, x + row.indent, ry)
 		end
 	end
 	return y + height + PARAGRAPH_GAP
+end
+
+-- The build's own gem when it has it (its level and quality), else the gem at its usual top level.
+local function gemInstance(build, gemData)
+	for _, group in ipairs(build.skillsTab and build.skillsTab.socketGroupList or { }) do
+		for _, gem in ipairs(group.gemList or { }) do
+			if gem.gemData == gemData then
+				return gem
+			end
+		end
+	end
+	return { gemData = gemData, level = gemData.naturalMaxLevel or 20, quality = 0, enabled = true }
+end
+
+-- The build's own copy of a unique (its rolls, and no "replacing it" comparison), else PoB's.
+local function uniqueItem(build, unique)
+	for _, item in pairs(build.itemsTab and build.itemsTab.items or { }) do
+		if item.rarity == "UNIQUE" and item.title == unique.title then
+			return item
+		end
+	end
+	return unique
+end
+
+local gemTooltip
+
+-- PoB's own tooltip for the name: the gem's, the unique's or the passive's.
+local function fillTooltip(build, tooltip, name)
+	if name.kind == "gem" then
+		gemTooltip = gemTooltip or LoadModule("Classes/GemTooltip")
+		gemTooltip.AddGemTooltip(tooltip, build, gemInstance(build, name.ref))
+	elseif name.kind == "unique" then
+		build.itemsTab:AddItemTooltip(tooltip, uniqueItem(build, name.ref))
+	else
+		build.treeTab.viewer:AddNodeTooltip(tooltip, name.ref, build)
+	end
+end
+
+local function drawNameTooltip(build)
+	local hover = state.hoverName
+	if not hover then
+		return
+	end
+	state.tooltip = state.tooltip or theme.newControl("Tooltip")
+	if state.tooltip:CheckForUpdate(hover.name, build.outputRevision) then
+		local ok, err = pcall(fillTooltip, build, state.tooltip, hover.name)
+		if not ok then
+			ConPrintf("Notes tooltip for %s: %s", hover.name.key, tostring(err))
+			state.tooltip:Clear()
+		end
+	end
+	SetDrawLayer(5, 100)
+	state.tooltip:Draw(hover.x, hover.y, hover.w, hover.h, main.viewPort)
 end
 
 function notes.draw(build, area)
@@ -381,9 +491,12 @@ function notes.draw(build, area)
 	end
 	SetViewport(rect.x, rect.y + 2, rect.w, rect.h - 4)
 	clicks:at(rect.x, rect.y + 2, { x = rect.x, y = rect.y + 2, w = rect.w, h = rect.h - 4 })
-	if state.parsedText ~= text then
-		state.parsedText, state.blocks = text, parseBlocks(text)
+	local tree = build.spec and build.spec.tree
+	local key = namesKey(tree)
+	if state.parsedText ~= text or state.parsedNames ~= key then
+		state.parsedText, state.parsedNames, state.blocks = text, key, parseBlocks(text, tree)
 	end
+	state.origin, state.hoverName = { x = rect.x, y = rect.y + 2 }, nil
 	local y = 20 - state.scroll
 	local shown = visibleBlocks(state.blocks, state.query)
 	if #shown == 0 then
@@ -396,6 +509,7 @@ function notes.draw(build, area)
 	SetViewport()
 	state.rect, state.content = rect, y + state.scroll + 20
 	state.host:DrawControls(main.viewPort)
+	drawNameTooltip(build)
 	SetDrawLayer(5, 0)
 end
 
