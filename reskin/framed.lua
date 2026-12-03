@@ -5,6 +5,7 @@
 local theme = require("reskin.theme")
 local notes = require("reskin.notes")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local framed = { }
 
@@ -63,18 +64,18 @@ function framed.draw(view, viewport)
 	local header = HEADERS[view]
 	SetDrawLayer(1, 0)
 	theme.rect(viewport.x, viewport.y, viewport.width, HEADER - 12, colors.ground)
-	theme.text(viewport.x + PAD, viewport.y + 18, 22, "UI BOLD", colors.text, header.title)
-	local lines = theme.wrap(14, "UI", header.text, viewport.width - PAD * 2)
+	theme.text(viewport.x + PAD, viewport.y + 18, fontSize.title, "UI BOLD", colors.text, header.title)
+	local lines = theme.wrap(fontSize.body, "UI", header.text, viewport.width - PAD * 2)
 	for index, line in ipairs(lines) do
 		if index <= 2 then
-			theme.text(viewport.x + PAD, viewport.y + 48 + (index - 1) * 19, 14, "UI", colors.muted, line)
+			theme.text(viewport.x + PAD, viewport.y + 48 + (index - 1) * 19, fontSize.body, "UI", colors.muted, line)
 		end
 	end
 	if header.card then
 		-- Under PoB's controls (drawn on layer 0, sublayer 0).
 		SetDrawLayer(0, -1)
 		local area = framed.contentArea(viewport)
-		theme.box(area.x - 12, area.y - 12, area.width + 24, area.height + 24, colors.panel, colors.line, 12)
+		theme.box(area.x - 12, area.y - 12, area.width + 24, area.height + 24, colors.panel, colors.line, theme.radius.card)
 	end
 	SetDrawLayer(5, 0)
 end

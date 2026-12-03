@@ -1,35 +1,14 @@
--- Reskin palette and drawing helpers, on top of the host's DrawRoundedRect and the
--- "UI" / "UI BOLD" / "UI DISPLAY" TrueType fonts.
+-- Drawing helpers on top of the host's DrawRoundedRect and the "UI" / "UI BOLD" /
+-- "UI DISPLAY" TrueType fonts. Colors live in palette.lua, sizes in metrics.lua.
 
 local theme = { }
 
-theme.colors = {
-	ground = "0D1226",
-	panel = "172039",
-	tile = "1E2947",
-	track = "263257",
-	line = "2B3760",
-	text = "ECE6DA",
-	muted = "B3BCD6",
-	faint = "8C96B8",
-	accent = "F7B733",
-	accentText = "FFD066",
-	good = "4BE3BB",
-	goodBar = "1FC79A",
-	warn = "FFC247",
-	bad = "FF8A80",
-	badBar = "FF5F57",
-	neutralBar = "7C8CFF",
-	fire = "FF8A42",
-	cold = "5CB8FF",
-	lightning = "FFE04D",
-	chaos = "E070FF",
-	physical = "D8CFC0",
-	ignite = "FF7A33",
-	bleed = "FF5F57",
-	poison = "7BE36A",
-	dot = "C792FF",
-}
+theme.colors = require("reskin.palette")
+
+local metrics = require("reskin.metrics")
+theme.fontSize = metrics.fontSize
+theme.radius = metrics.radius
+theme.metrics = metrics
 
 local function channels(hex)
 	return tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255
@@ -108,6 +87,11 @@ function theme.number(value)
 	if magnitude < 10 and value ~= math.floor(value) then
 		return string.format("%.1f", value)
 	end
+	return theme.thousands(value)
+end
+
+-- Whole number with thousands separators: 306,215.
+function theme.thousands(value)
 	local whole = string.format("%d", math.floor(value + 0.5))
 	local formatted = whole:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^(-?),", "%1")
 	return formatted

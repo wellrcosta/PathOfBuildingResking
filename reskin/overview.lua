@@ -3,13 +3,15 @@
 -- `draw` renders it. Cards and warnings only appear when the build has the stat.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local overview = { }
 
-local PAD = 24
-local GAP = 20
-local CARD_PAD = 22
+local PAD = 20
+local GAP = 16
+local CARD_PAD = 20
 
 local function positive(value)
 	return type(value) == "number" and value > 0 and value or nil
@@ -42,15 +44,15 @@ local elementalAverage
 local function hitRows(output)
 	local rows = { }
 	for _, row in ipairs({
-		{ "Physical", "Physical", colors.physical },
-		{ "Fire", "Fire", colors.fire },
-		{ "Cold", "Cold", colors.cold },
-		{ "Lightning", "Lightning", colors.lightning },
-		{ "Chaos", "Chaos", colors.chaos },
+		{ "Physical", "Physical", colors.physical, colors.barPhysical },
+		{ "Fire", "Fire", colors.fire, colors.barFire },
+		{ "Cold", "Cold", colors.cold, colors.barCold },
+		{ "Lightning", "Lightning", colors.lightning, colors.barLightning },
+		{ "Chaos", "Chaos", colors.chaos, colors.barChaos },
 	}) do
 		local value = output[row[2] .. "MaximumHitTaken"]
 		if value then
-			table.insert(rows, { label = row[1], value = value, color = row[3], immune = value == math.huge })
+			table.insert(rows, { label = row[1], value = value, color = row[3], barColor = row[4], immune = value == math.huge })
 		end
 	end
 	local elemental = elementalAverage(output)
@@ -417,14 +419,10 @@ function overview.explainWarning(text)
 end
 
 local KIND_STYLE = {
-	bad = { fill = "2E1A22", border = "7A2E2A", title = colors.bad },
-	warn = { fill = "33260C", border = "7A5A1A", title = colors.warn },
-	info = { fill = "122437", border = "235A7A", title = "6FD0FF" },
+	bad = { fill = colors.badFill, border = colors.badBorder, title = colors.bad, icon = "warn" },
+	warn = { fill = colors.warnFill, border = colors.warnBorder, title = colors.warn, icon = "warn" },
+	info = { fill = colors.infoFill, border = colors.infoBorder, title = colors.info, icon = "info" },
 }
-
-local function card(x, y, w, h)
-	theme.box(x, y, w, h, colors.panel, colors.line, 12)
-end
 
 -- Hover areas for a tile: the whole tile for one key, or each " / " part of its value.
 local function tileSources(buttons, tile, tx, ty, tileW, height, valueY, size)
@@ -447,70 +445,111 @@ local function tileSources(buttons, tile, tx, ty, tileW, height, valueY, size)
 	end
 end
 
--- detailed: small label on top, value, note below (defense); otherwise big value, label below.
+-- detailed: small label on top, value, note below (defense); otherwise value, label below.
 local function tileRow(x, y, w, tiles, height, detailed, buttons)
 	local count = #tiles
 	if count == 0 then
 		return y
 	end
-	local gap = 12
+	local gap = 10
 	local tileW = (w - gap * (count - 1)) / count
 	for i, tile in ipairs(tiles) do
 		local tx = x + (i - 1) * (tileW + gap)
-		theme.rect(tx, y, tileW, height, colors.tile, 10)
+		theme.box(tx, y, tileW, height, colors.well, colors.line, theme.radius.tile)
 		if buttons then
-			tileSources(buttons, tile, tx, y, tileW, height, detailed and y + 28 or y + 10, detailed and 17 or 20)
+			tileSources(buttons, tile, tx, y, tileW, height, detailed and y + 30 or y + 12, detailed and 17 or 22)
 		end
 		if detailed then
-			theme.text(tx + 14, y + 10, 13, "UI", colors.muted, tile.label)
-			theme.text(tx + 14, y + 28, 17, "UI BOLD", colors.text, tile.value)
+			theme.text(tx + 14, y + 11, fontSize.small, "UI", colors.muted, tile.label)
+			theme.text(tx + 14, y + 30, fontSize.value, "UI BOLD", colors.text, tile.value)
 			if tile.note then
-				theme.text(tx + 14, y + 50, 13, "UI", tile.noteColor or colors.muted, tile.note)
+				theme.text(tx + 14, y + 52, fontSize.small, "UI", tile.noteColor or colors.faint, tile.note)
 			end
 		else
-			theme.text(tx + 14, y + 10, 20, "UI BOLD", colors.text, tile.value)
-			theme.text(tx + 14, y + 36, 13, "UI", colors.muted, tile.label)
+			theme.text(tx + 14, y + 12, fontSize.title, "UI BOLD", colors.text, tile.value)
+			theme.text(tx + 14, y + 40, fontSize.small, "UI", colors.muted, tile.label)
 		end
 	end
 	return y + height
 end
 
--- Pills that wrap; returns the y below them.
-local function chips(x, y, w, labels)
-	local cx, cy = x, y
-	for _, label in ipairs(labels) do
-		local chipW = theme.width(14, "UI", label) + 24
-		if cx > x and cx + chipW > x + w then
-			cx, cy = x, cy + 36
-		end
-		theme.rect(cx, cy, chipW, 28, colors.track, 14)
-		theme.text(cx + 12, cy + 6, 14, "UI", colors.text, label)
-		cx = cx + chipW + 8
-	end
-	return cy + 28
+-- A button in a card; returns it for the click list.
+local function cardButton(x, y, label, onClick)
+	local w, h = ui.buttonWidth(label), theme.metrics.buttonCompact + 4
+	ui.drawButton(x, y, w, h, label)
+	return { x = x, y = y, w = w, h = h, onClick = onClick }
 end
+
+local buttonWidth = ui.buttonWidth
 
 -- Skills PoB can calculate, offered as the main skill when the current one comes out infinite.
 local function drawAlternatives(damage, x, y, width, buttons, actions)
 	local list = damage.alternatives or { }
 	if #list == 0 then
-		theme.text(x, y, 14, "UI", colors.muted, damage.alternativesDone and "No other skill group has damage PoB can calculate." or "Looking for skills PoB can calculate...")
+		theme.text(x, y, fontSize.body, "UI", colors.muted, damage.alternativesDone and "No other skill group has damage PoB can calculate." or "Looking for skills PoB can calculate...")
 		return y + 30
 	end
-	theme.text(x, y, 14, "UI BOLD", colors.text, "Skills PoB can calculate in this build")
-	y = y + 26
+	ui.sectionLabel(x, y, "Skills PoB can calculate in this build")
+	y = y + 24
 	for _, alternative in ipairs(list) do
-		theme.text(x, y + 6, 15, "UI", colors.text, alternative.label)
-		theme.text(x + width - 190, y + 6, 15, "UI BOLD", colors.text, theme.number(alternative.damage), "RIGHT_X")
+		theme.text(x, y + 6, fontSize.body, "UI", colors.text, alternative.label)
+		theme.text(x + width - 190, y + 6, fontSize.body, "UI BOLD", colors.text, theme.number(alternative.damage), "RIGHT_X")
 		local label = "Use as main skill"
-		local bw = theme.width(13, "UI", label) + 24
-		local button = { x = x + width - bw, y = y, w = bw, h = 30, onClick = function() actions.setMainSkill(alternative.index) end }
-		theme.box(button.x, button.y, bw, 30, colors.panel, "3D4B7A", 8)
-		theme.text(button.x + 12, button.y + 7, 13, "UI", colors.text, label)
-		table.insert(buttons, button)
-		y = y + 38
+		table.insert(buttons, cardButton(x + width - buttonWidth(label), y, label, function() actions.setMainSkill(alternative.index) end))
+		y = y + 36
 	end
 	return y + 4
+end
+
+-- "306,215 DPS": the full number while it fits, compact (38.8M) beyond.
+local function bigNumber(value, finite)
+	if finite and value < 1e9 then
+		return theme.thousands(value)
+	end
+	return theme.number(value)
+end
+
+local function drawDamageParts(damage, x, y, w)
+	theme.rect(x, y, w, 8, colors.track, 4)
+	local bx = x
+	for _, part in ipairs(damage.parts) do
+		local partW = w * part.value / damage.total
+		if partW >= 1 then
+			theme.rect(bx, y, partW, 8, part.color, 4)
+		end
+		bx = bx + partW
+	end
+	local lx = x
+	for index, part in ipairs(damage.parts) do
+		local label = (index > 1 and theme.esc("faint") .. "\226\128\162  " or "") .. theme.esc("text") .. theme.number(part.value) .. " " .. theme.esc("muted") .. part.label
+		theme.text(lx, y + 18, fontSize.body, "UI", colors.text, label)
+		lx = lx + theme.width(fontSize.body, "UI", label) + 12
+	end
+	return y + 44
+end
+
+local function drawAssumes(damage, x, y, w, buttons, actions)
+	theme.rect(x, y, w, 1, colors.line)
+	y = y + 20
+	ui.sectionLabel(x, y + 2, "This number assumes", colors.text)
+	local label = "Edit assumptions"
+	table.insert(buttons, cardButton(x + w - buttonWidth(label), y - 5, label, actions.openAssumptions))
+	y = y + 34
+	if #damage.assumptions == 0 then
+		theme.text(x, y, fontSize.body, "UI", colors.muted, "No buffs or enemy conditions are turned on.")
+		return y + 20
+	end
+	y = ui.chips(x, y, w, damage.assumptions) + 14
+	if damage.withoutBuffs and damage.total > 0 and damage.finite then
+		local share = math.floor(damage.withoutBuffs / damage.total * 100 + 0.5)
+		local line = theme.esc("muted") .. "Without these buffs and conditions: " .. theme.esc("text") .. theme.number(damage.withoutBuffs)
+			.. theme.esc("muted") .. string.format(" damage per second (%d%% of the total).", share)
+		theme.text(x, y, fontSize.body, "UI", colors.text, line)
+		theme.text(x, y + 20, fontSize.small, "UI", colors.faint, "If you don't keep them up in the game, expect something closer to this.")
+		return y + 40
+	end
+	theme.text(x, y, fontSize.small, "UI", colors.faint, "If you don't keep these up in the game, your real damage is lower.")
+	return y + 20
 end
 
 local function drawDamage(model, x, y, w, buttons, actions)
@@ -520,79 +559,85 @@ local function drawDamage(model, x, y, w, buttons, actions)
 	local top = y
 	-- Height is only known after layout: draw contents first on a higher sublayer.
 	SetDrawLayer(nil, 2)
-	local cy = y + 20
-	theme.text(ix, cy, 18, "UI BOLD", colors.text, "Damage")
+	local cy = ui.cardHeader(x, y, w, "Damage")
 	if model.skillName then
-		theme.text(ix + inner, cy + 2, 15, "UI", colors.muted, model.skillName, "RIGHT_X")
+		local skill = theme.esc("muted") .. "Main skill: " .. theme.esc("text") .. model.skillName
+		theme.text(ix + inner, y + 19, fontSize.body, "UI", colors.text, skill, "RIGHT_X")
 	end
-	cy = cy + 40
-	theme.text(ix, cy, 56, "UI BOLD", colors.text, theme.number(damage.total))
+	local value = bigNumber(damage.total, damage.finite)
+	theme.text(ix, cy, fontSize.display, "UI BOLD", colors.text, value)
+	local valueW = theme.width(fontSize.display, "UI BOLD", value)
+	theme.text(ix + valueW + 8, cy + 18, fontSize.title, "UI BOLD", colors.accent, "DPS")
 	if damage.key then
-		table.insert(buttons, { x = ix, y = cy, w = theme.width(56, "UI BOLD", theme.number(damage.total)), h = 60, sourceKey = damage.key })
+		table.insert(buttons, { x = ix, y = cy, w = valueW, h = 50, sourceKey = damage.key })
 	end
-	cy = cy + 60
-	local label = damage.finite and damage.label or "PoB's calculation came out infinite for this skill: check how it is triggered or set up, or pick another main skill."
-	theme.text(ix, cy, 15, "UI", damage.finite and colors.muted or colors.warn, label)
+	cy = cy + 54
+	local label = damage.finite and damage.label:gsub("^%l", string.upper) or "PoB's calculation came out infinite for this skill: check how it is triggered or set up, or pick another main skill."
+	theme.text(ix, cy, fontSize.body, "UI", damage.finite and colors.muted or colors.warn, label)
 	if not damage.finite then
 		cy = drawAlternatives(damage, ix, cy + 28, inner, buttons, actions) - 32
 	end
 	if damage.fullDPS then
 		local full = theme.esc("muted") .. "All included skills together: " .. theme.esc("text") .. theme.number(damage.fullDPS)
-		theme.text(ix + inner, cy, 15, "UI", colors.text, full, "RIGHT_X")
+		theme.text(ix + inner, cy, fontSize.body, "UI", colors.text, full, "RIGHT_X")
 	end
 	cy = cy + 32
 	if #damage.parts > 0 and damage.total > 0 and damage.finite then
-		theme.rect(ix, cy, inner, 10, colors.track, 5)
-		local bx = ix
-		for _, part in ipairs(damage.parts) do
-			local partW = inner * part.value / damage.total
-			if partW >= 1 then
-				theme.rect(bx, cy, partW, 10, part.color, 5)
-			end
-			bx = bx + partW
-		end
-		cy = cy + 20
-		local lx = ix
-		for _, part in ipairs(damage.parts) do
-			local label = theme.esc("text") .. theme.number(part.value) .. " " .. theme.esc("muted") .. part.label
-			theme.text(lx, cy, 14, "UI", colors.text, label)
-			lx = lx + theme.width(14, "UI", label) + 22
-		end
-		cy = cy + 32
+		cy = drawDamageParts(damage, ix, cy, inner)
 	end
-	cy = tileRow(ix, cy, inner, damage.tiles, 62, false, buttons) + 22
-	theme.rect(ix, cy, inner, 1, colors.line)
-	cy = cy + 16
-	theme.text(ix, cy, 15, "UI BOLD", colors.text, "This number assumes")
-	local buttonLabel = "Edit assumptions"
-	local buttonW = theme.width(14, "UI", buttonLabel) + 28
-	local button = { x = ix + inner - buttonW, y = cy - 6, w = buttonW, h = 32, onClick = actions.openAssumptions }
-	theme.box(button.x, button.y, button.w, button.h, colors.panel, "3D4B7A", 8)
-	theme.text(button.x + 14, button.y + 8, 14, "UI", colors.text, buttonLabel)
-	table.insert(buttons, button)
-	cy = cy + 36
-	if #damage.assumptions > 0 then
-		cy = chips(ix, cy, inner, damage.assumptions) + 14
-		if damage.withoutBuffs and damage.total > 0 and damage.finite then
-			local share = math.floor(damage.withoutBuffs / damage.total * 100 + 0.5)
-			local line = theme.esc("muted") .. "Without these buffs and conditions: " .. theme.esc("text") .. theme.number(damage.withoutBuffs)
-				.. theme.esc("muted") .. string.format(" damage per second (%d%% of the total).", share)
-			theme.text(ix, cy, 15, "UI", colors.text, line)
-			cy = cy + 22
-			theme.text(ix, cy, 14, "UI", colors.muted, "If you don't keep them up in the game, expect something closer to this.")
-			cy = cy + 20
-		else
-			theme.text(ix, cy, 14, "UI", colors.muted, "If you don't keep these up in the game, your real damage is lower.")
-			cy = cy + 20
-		end
-	else
-		theme.text(ix, cy, 14, "UI", colors.muted, "No buffs or enemy conditions are turned on.")
-		cy = cy + 20
-	end
+	cy = tileRow(ix, cy, inner, damage.tiles, 64, false, buttons) + 22
+	cy = drawAssumes(damage, ix, cy, inner, buttons, actions)
 	local bottom = cy + CARD_PAD
 	SetDrawLayer(nil, 1)
-	card(x, top, w, bottom - top)
+	ui.card(x, top, w, bottom - top)
 	return bottom
+end
+
+-- Bars drawn as segments, so lengths compare at a glance.
+local SEGMENT_W, SEGMENT_GAP = 4, 2
+
+local function segmentedBar(x, y, w, h, fraction, color)
+	theme.rect(x, y + h / 2 - 2, w, 4, colors.track, 2)
+	local filled = math.max(SEGMENT_W, w * fraction)
+	for sx = x, x + filled - SEGMENT_W, SEGMENT_W + SEGMENT_GAP do
+		theme.rect(sx, y, SEGMENT_W, h, color, 1)
+	end
+end
+
+-- "⚠ Critical weakness" on a bar that is far below the others.
+local function weaknessBadge(right, y)
+	local label = "\226\154\160 Critical weakness"
+	local w = theme.width(fontSize.small, "UI BOLD", label) + 16
+	theme.box(right - w, y - 3, w, 22, colors.badFill, colors.badBorder, theme.radius.control)
+	theme.text(right - w + 8, y + 1, fontSize.small, "UI BOLD", colors.badText, label)
+end
+
+local function drawHits(defense, x, y, w, buttons)
+	theme.text(x, y, fontSize.body, "UI", colors.muted, "Biggest single hit you survive")
+	y = y + 28
+	local largest = 1
+	for _, row in ipairs(defense.hits) do
+		if not row.immune then
+			largest = math.max(largest, row.value)
+		end
+	end
+	local labelW, valueW = 96, 96
+	local barX, barW = x + labelW, w - labelW - valueW - 12
+	for _, row in ipairs(defense.hits) do
+		theme.text(x, y, fontSize.body, "UI", colors.text, row.label)
+		local fraction = row.immune and 1 or math.min(1, row.value / largest)
+		local barColor = row.immune and colors.goodBar or row.weak and colors.badBar or row.barColor
+		segmentedBar(barX, y + 1, barW, 14, fraction, barColor)
+		if row.weak then
+			weaknessBadge(barX + barW, y)
+		end
+		local valueColor = row.immune and colors.good or row.weak and colors.bad or colors.text
+		local valueText = row.immune and "immune" or (row.weak and "\226\154\160 " or "") .. theme.number(row.value)
+		theme.text(x + w, y, fontSize.body, "UI BOLD", valueColor, valueText, "RIGHT_X")
+		table.insert(buttons, { x = x, y = y - 4, w = w, h = 26, sourceKey = "EHP" })
+		y = y + 30
+	end
+	return y + 10
 end
 
 local function drawDefense(model, x, y, w, buttons)
@@ -601,44 +646,62 @@ local function drawDefense(model, x, y, w, buttons)
 	local defense = model.defense
 	local top = y
 	SetDrawLayer(nil, 2)
-	local cy = y + 20
-	theme.text(ix, cy, 18, "UI BOLD", colors.text, "Defense")
+	local cy = ui.cardHeader(x, y, w, "Defense")
 	if defense.ehp then
-		local label = theme.esc("text") .. theme.number(defense.ehp) .. theme.esc("muted") .. "  total damage you can absorb"
-		theme.text(ix + inner, cy + 2, 15, "UI", colors.text, label, "RIGHT_X")
-		local labelW = theme.width(15, "UI", label)
-		table.insert(buttons, { x = ix + inner - labelW, y = cy, w = labelW, h = 22, sourceKey = "EHP" })
+		local label = "Total damage you can absorb"
+		local labelW = theme.width(fontSize.body, "UI", label)
+		theme.text(ix + inner, y + 20, fontSize.body, "UI", colors.muted, label, "RIGHT_X")
+		local value = theme.number(defense.ehp)
+		local valueW = theme.width(fontSize.title, "UI BOLD", value)
+		theme.text(ix + inner - labelW - 10, y + 15, fontSize.title, "UI BOLD", colors.goodBar, value, "RIGHT_X")
+		table.insert(buttons, { x = ix + inner - labelW - 10 - valueW, y = y + 12, w = labelW + valueW + 10, h = 28, sourceKey = "EHP" })
 	end
-	cy = cy + 40
 	if #defense.hits > 0 then
-		theme.text(ix, cy, 14, "UI", colors.muted, "Biggest single hit you survive")
-		cy = cy + 26
-		local largest = 1
-		for _, row in ipairs(defense.hits) do
-			if not row.immune then
-				largest = math.max(largest, row.value)
-			end
-		end
-		local labelW, valueW = 100, 90
-		local barX, barW = ix + labelW, inner - labelW - valueW - 14
-		for _, row in ipairs(defense.hits) do
-			theme.text(ix, cy, 15, "UI", row.color, row.label)
-			theme.rect(barX, cy + 4, barW, 12, colors.track, 6)
-			local weak = row.weak
-			local barColor = row.immune and colors.goodBar or weak and colors.badBar or colors.neutralBar
-			local fraction = row.immune and 1 or math.min(1, row.value / largest)
-			theme.rect(barX, cy + 4, math.max(12, barW * fraction), 12, barColor, 6)
-			local valueColor = row.immune and colors.good or weak and colors.bad or colors.text
-			theme.text(ix + inner, cy, 15, "UI BOLD", valueColor, row.immune and "immune" or theme.number(row.value), "RIGHT_X")
-			table.insert(buttons, { x = ix, y = cy - 3, w = inner, h = 24, sourceKey = "EHP" })
-			cy = cy + 26
-		end
-		cy = cy + 10
+		cy = drawHits(defense, ix, cy, inner, buttons)
 	end
 	cy = tileRow(ix, cy, inner, { unpack(defense.tiles, 1, 4) }, 74, true, buttons)
 	local bottom = cy + CARD_PAD
 	SetDrawLayer(nil, 1)
-	card(x, top, w, bottom - top)
+	ui.card(x, top, w, bottom - top)
+	return bottom
+end
+
+local function insightHeight(item, w)
+	return 20 + 20 + #theme.wrap(fontSize.body, "UI", item.text, w - 64) * 19 + 14
+end
+
+-- One "worth knowing" entry: a tinted box with a colored edge, icon, title and text.
+local function drawInsight(item, x, y, w)
+	local style = KIND_STYLE[item.kind]
+	local h = insightHeight(item, w)
+	theme.box(x, y, w, h, style.fill, style.border, theme.radius.tile)
+	theme.rect(x, y, 3, h, style.title, 1)
+	ui.icon(style.icon, x + 18, y + 16, style.title, style.fill)
+	theme.text(x + 46, y + 16, fontSize.body, "UI BOLD", style.title, item.title:upper())
+	local ly = y + 38
+	for _, line in ipairs(theme.wrap(fontSize.body, "UI", item.text, w - 64)) do
+		theme.text(x + 46, ly, fontSize.body, "UI", colors.body, line)
+		ly = ly + 19
+	end
+	return y + h
+end
+
+local function drawInsights(model, x, y, w, buttons, actions)
+	local top = y
+	SetDrawLayer(nil, 2)
+	local cy = ui.cardHeader(x, y, w, #model.insights > 0 and "Worth knowing" or "Summary")
+	local copyLabel = actions.summaryCopied and "Copied" or "Copy summary"
+	table.insert(buttons, cardButton(x + w - CARD_PAD - buttonWidth(copyLabel), y + 12, copyLabel, actions.copySummary))
+	if #model.insights == 0 then
+		theme.text(x + CARD_PAD, cy, fontSize.body, "UI", colors.muted, "Nothing stands out: no uncapped resistances, missing gear or warnings.")
+		cy = cy + 20
+	end
+	for _, item in ipairs(model.insights) do
+		cy = drawInsight(item, x + CARD_PAD, cy, w - CARD_PAD * 2) + 10
+	end
+	local bottom = cy + CARD_PAD - 10
+	SetDrawLayer(nil, 1)
+	ui.card(x, top, w, bottom - top)
 	return bottom
 end
 
@@ -646,129 +709,36 @@ local function drawGear(model, x, y, w, buttons, actions)
 	if #model.gear == 0 then
 		return y
 	end
-	local rowH = 30
-	local h = 20 + 26 + 22 + #model.gear * rowH + 12
-	SetDrawLayer(nil, 1)
-	card(x, y, w, h)
+	local top = y
 	SetDrawLayer(nil, 2)
-	theme.text(x + 18, y + 16, 15, "UI BOLD", colors.text, "Gear")
-	theme.text(x + 18, y + 42, 13, "UI", colors.muted, "What you lose without each item. Click one to find it on trade.")
-	local ry = y + 68
-	local labelW = 96
+	local cy = ui.cardHeader(x, y, w, "Gear")
+	local ix, inner = x + CARD_PAD, w - CARD_PAD * 2
+	theme.text(ix, cy, fontSize.body, "UI", colors.muted, "What you lose without each item. Click one to find it on trade.")
+	cy = cy + 28
+	local rowH, labelW = 30, 96
 	for _, piece in ipairs(model.gear) do
-		theme.text(x + 18, ry + 6, 14, "UI", colors.muted, piece.label)
-		local name = piece.name
+		if ui.hovered(x + 8, cy, w - 16, rowH) then
+			theme.rect(x + 8, cy, w - 16, rowH, colors.raised, theme.radius.control)
+		end
+		theme.text(ix, cy + 7, fontSize.body, "UI", colors.muted, piece.label)
 		local impactW = 0
 		local impact = piece.impact
 		if impact and math.max(impact.damage, impact.defense) >= 0.01 then
 			local isDamage = impact.damage >= impact.defense
 			local share = math.floor((isDamage and impact.damage or impact.defense) * 100 + 0.5)
 			local label = string.format("-%d%% %s", share, isDamage and "dmg" or "def")
-			theme.text(x + w - 18, ry + 6, 13, "UI BOLD", share >= 20 and colors.bad or colors.muted, label, "RIGHT_X")
-			impactW = theme.width(13, "UI BOLD", label) + 10
+			theme.text(ix + inner, cy + 7, fontSize.body, "UI BOLD", share >= 20 and colors.bad or colors.muted, label, "RIGHT_X")
+			impactW = theme.width(fontSize.body, "UI BOLD", label) + 10
 		end
-		local maxW = w - 36 - labelW - impactW
-		while theme.width(14, "UI", name) > maxW and #name > 4 do
-			name = name:sub(1, -5) .. "..."
-		end
-		theme.text(x + 18 + labelW, ry + 6, 14, "UI", colors.text, piece.color .. name)
-		table.insert(buttons, { x = x + 8, y = ry, w = w - 16, h = rowH, slotName = piece.slotName, onClick = function() actions.findOnTrade(piece.slotName) end })
-		ry = ry + rowH
+		local name = ui.fit(fontSize.body, "UI", piece.name, inner - labelW - impactW)
+		theme.text(ix + labelW, cy + 7, fontSize.body, "UI", colors.text, piece.color .. name)
+		table.insert(buttons, { x = x + 8, y = cy, w = w - 16, h = rowH, slotName = piece.slotName, onClick = function() actions.findOnTrade(piece.slotName) end })
+		cy = cy + rowH
 	end
-	return y + h
-end
-
--- A Resources value, right-aligned at `right`. Rows with parts (attributes) get one hover
--- area per part, so each number explains itself.
-local function drawResourceValue(row, right, y, buttons)
-	if not row.parts then
-		theme.text(right, y, 14, "UI", colors.text, row[2], "RIGHT_X")
-		return
-	end
-	local px = right - theme.width(14, "UI", row[2])
-	for index, part in ipairs(row.parts) do
-		local partW = theme.width(14, "UI", part.text)
-		theme.text(px, y, 14, "UI", colors.text, part.text)
-		table.insert(buttons, { x = px - 2, y = y - 3, w = partW + 4, h = 22, sourceKey = part.key })
-		px = px + partW
-		if index < #row.parts then
-			theme.text(px, y, 14, "UI", colors.text, ", ")
-			px = px + theme.width(14, "UI", ", ")
-		end
-	end
-end
-
-local AILMENT_COLORS = { immune = colors.good, avoid = colors.text, none = colors.faint }
-
--- Two columns: each ailment and whether you are immune, avoid it sometimes, or not at all.
-local function drawAilments(model, x, y, w)
-	local rows = model.ailments or { }
-	if #rows == 0 then
-		return y
-	end
-	local perColumn = math.ceil(#rows / 2)
-	local h = 20 + 26 + 22 + perColumn * 22 + 10
+	local bottom = cy + CARD_PAD - 8
 	SetDrawLayer(nil, 1)
-	card(x, y, w, h)
-	SetDrawLayer(nil, 2)
-	theme.text(x + 18, y + 16, 15, "UI BOLD", colors.text, "Ailments")
-	theme.text(x + 18, y + 40, 12, "UI", colors.faint, "Immune, or your chance to avoid each one.")
-	local colW = (w - 36 - 24) / 2
-	for index, row in ipairs(rows) do
-		local column = index > perColumn and 1 or 0
-		local cx = x + 18 + column * (colW + 24)
-		local ry = y + 66 + ((index - 1) % perColumn) * 22
-		theme.text(cx, ry, 14, "UI", colors.muted, row.label)
-		theme.text(cx + colW, ry, 14, "UI BOLD", AILMENT_COLORS[row.kind], row.text, "RIGHT_X")
-	end
-	return y + h + 14
-end
-
-local function drawSide(model, x, y, w, buttons, actions)
-	SetDrawLayer(nil, 2)
-	local cy = y
-	theme.text(x, cy, 18, "UI BOLD", colors.text, #model.insights > 0 and "Worth knowing" or "Summary")
-	local copyLabel = actions.summaryCopied and "Copied" or "Copy summary"
-	local copyW = theme.width(13, "UI", copyLabel) + 24
-	local copyButton = { x = x + w - copyW, y = cy - 4, w = copyW, h = 28, onClick = actions.copySummary }
-	theme.box(copyButton.x, copyButton.y, copyW, 28, colors.panel, actions.summaryCopied and colors.goodBar or "3D4B7A", 7)
-	theme.text(copyButton.x + 12, copyButton.y + 7, 13, "UI", actions.summaryCopied and colors.good or colors.text, copyLabel)
-	table.insert(buttons, copyButton)
-	cy = cy + 34
-	for _, item in ipairs(model.insights) do
-		local style = KIND_STYLE[item.kind]
-		local lines = theme.wrap(14, "UI", item.text, w - 36)
-		local h = 18 + 22 + #lines * 20 + 16
-		SetDrawLayer(nil, 1)
-		theme.box(x, cy, w, h, style.fill, style.border, 12)
-		SetDrawLayer(nil, 2)
-		theme.text(x + 18, cy + 16, 15, "UI BOLD", style.title, item.title)
-		local ly = cy + 40
-		for _, line in ipairs(lines) do
-			theme.text(x + 18, ly, 14, "UI", "DCD6CC", line)
-			ly = ly + 20
-		end
-		cy = cy + h + 14
-	end
-	if #model.resources > 0 then
-		local h = 20 + 26 + #model.resources * 24 + 12
-		SetDrawLayer(nil, 1)
-		card(x, cy, w, h)
-		SetDrawLayer(nil, 2)
-		theme.text(x + 18, cy + 16, 15, "UI BOLD", colors.text, "Resources")
-		local ry = cy + 46
-		for _, row in ipairs(model.resources) do
-			theme.text(x + 18, ry, 14, "UI", colors.muted, row[1])
-			drawResourceValue(row, x + w - 18, ry, buttons)
-			if row.key then
-				table.insert(buttons, { x = x + 18, y = ry - 3, w = w - 36, h = 22, sourceKey = row.key })
-			end
-			ry = ry + 24
-		end
-		cy = cy + h + 14
-	end
-	cy = drawAilments(model, x, cy, w)
-	return drawGear(model, x, cy, w, buttons, actions)
+	ui.card(x, top, w, bottom - top)
+	return bottom
 end
 
 -- Draws into the tab area, scrolled up by `scroll` px. Returns the clickable buttons
@@ -781,16 +751,21 @@ function overview.draw(model, viewport, scroll, actions)
 	SetDrawLayer(1, 0)
 	theme.rect(0, 0, viewport.width, viewport.height, colors.ground)
 	local width = viewport.width - PAD * 2
-	local twoColumns = viewport.width >= 1100
-	local mainW = twoColumns and math.floor((width - GAP) * 0.64) or width
 	local top = PAD - (scroll or 0)
-	local y = drawDamage(model, PAD, top, mainW, buttons, actions) + GAP
-	y = drawDefense(model, PAD, y, mainW, buttons)
 	local bottom
-	if twoColumns then
-		bottom = math.max(y, drawSide(model, PAD + mainW + GAP, top, width - mainW - GAP, buttons, actions))
+	if viewport.width >= 1100 then
+		local leftW = math.floor((width - GAP) * 0.46)
+		local rightX, rightW = PAD + leftW + GAP, width - leftW - GAP
+		local left = drawDamage(model, PAD, top, leftW, buttons, actions) + GAP
+		left = drawGear(model, PAD, left, leftW, buttons, actions)
+		local right = drawDefense(model, rightX, top, rightW, buttons) + GAP
+		right = drawInsights(model, rightX, right, rightW, buttons, actions)
+		bottom = math.max(left, right)
 	else
-		bottom = drawSide(model, PAD, y + GAP, width, buttons, actions)
+		local y = drawDamage(model, PAD, top, width, buttons, actions) + GAP
+		y = drawDefense(model, PAD, y, width, buttons) + GAP
+		y = drawInsights(model, PAD, y, width, buttons, actions) + GAP
+		bottom = drawGear(model, PAD, y, width, buttons, actions)
 	end
 	SetDrawLayer(nil, 0)
 	SetViewport()
@@ -799,5 +774,9 @@ function overview.draw(model, viewport, scroll, actions)
 	end
 	return buttons, bottom - top + PAD * 2
 end
+
+-- The "Your build" panel shows these next to the key stats.
+overview.resources = resources
+overview.ailments = ailments
 
 return overview

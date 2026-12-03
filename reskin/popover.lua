@@ -6,6 +6,7 @@ local theme = require("reskin.theme")
 local focus = require("reskin.focus")
 local sources = require("reskin.sources")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local popover = { }
 
@@ -137,13 +138,13 @@ local function drawLine(line, x, y, width, hovered)
 		theme.rect(x - 6, y - 3, width + 12, LINE_HEIGHT - 2, colors.tile, 4)
 	end
 	local labelColor = line.more and colors.muted or line.target and colors.text or colors.muted
-	theme.text(x, y, 14, "UI", labelColor, line.label)
+	theme.text(x, y, fontSize.body, "UI", labelColor, line.label)
 	if line.detail then
-		local labelW = theme.width(14, "UI", line.label)
-		theme.text(x + labelW + 6, y + 2, 12, "UI", colors.faint, line.detail)
+		local labelW = theme.width(fontSize.body, "UI", line.label)
+		theme.text(x + labelW + 6, y + 2, fontSize.small, "UI", colors.faint, line.detail)
 	end
 	local valueColor = line.bad and colors.bad or line.amount and line.amount > 0 and colors.good or colors.text
-	theme.text(x + width, y, 14, "UI BOLD", valueColor, line.value, "RIGHT_X")
+	theme.text(x + width, y, fontSize.body, "UI BOLD", valueColor, line.value, "RIGHT_X")
 end
 
 local function draw()
@@ -153,10 +154,10 @@ local function draw()
 	open.rect, open.lines = rect, { }
 	local cursorX, cursorY = GetCursorPos()
 	SetDrawLayer(6, 0)
-	theme.box(rect.x, rect.y, rect.w, rect.h, colors.panel, "3D4B7A", 12)
+	theme.box(rect.x, rect.y, rect.w, rect.h, colors.panel, colors.control, theme.radius.dialog)
 	local x, inner = rect.x + PAD, rect.w - PAD * 2
-	theme.text(x, rect.y + 12, 16, "UI BOLD", colors.text, info.title .. "  " .. theme.esc(colors.accent) .. info.value)
-	theme.text(x, rect.y + 34, 13, "UI", colors.muted, info.subtitle or "")
+	theme.text(x, rect.y + 12, fontSize.heading, "UI BOLD", colors.text, info.title .. "  " .. theme.esc(colors.accent) .. info.value)
+	theme.text(x, rect.y + 34, fontSize.body, "UI", colors.muted, info.subtitle or "")
 	local y = rect.y + HEADER_HEIGHT
 	for _, line in ipairs(info.lines) do
 		local lineRect = { x = rect.x, y = y - 3, w = rect.w, h = LINE_HEIGHT, target = line.target }

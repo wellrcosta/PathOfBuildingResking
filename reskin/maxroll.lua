@@ -58,7 +58,7 @@ end
 
 -- Notes: Maxroll's rich text (Lexical) as PoB notes ---------------------------------------
 
-local NOTE_COLORS = { heading = "^xFFD066", name = "^xE8B76A", text = "^7" }
+local NOTE_COLORS = { heading = theme.esc("accentText"), name = theme.esc("accentText"), text = "^7" }
 local TITLE_LENGTH = 60
 local BOLD = 1
 

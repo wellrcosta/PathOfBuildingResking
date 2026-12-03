@@ -13,6 +13,7 @@ local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local trial = require("reskin.trial")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local timeless = { }
 
@@ -441,12 +442,12 @@ end
 
 -- A card's title and wrapped subtitle; returns where its content starts.
 local function cardHeader(x, y, title, subtitle, width)
-	theme.text(x + 20, y + 16, 16, "UI BOLD", colors.text, title)
-	return y + 44 + ui.wrapped(x + 20, y + 42, 12, "UI", colors.faint, subtitle, width - 40, 16)
+	theme.text(x + 20, y + 16, fontSize.heading, "UI BOLD", colors.text, title)
+	return y + 44 + ui.wrapped(x + 20, y + 42, fontSize.small, "UI", colors.faint, subtitle, width - 40, 16)
 end
 
 local function cardHeaderHeight(subtitle, width)
-	return 44 + ui.wrappedHeight(12, "UI", subtitle, width - 40, 16)
+	return 44 + ui.wrappedHeight(fontSize.small, "UI", subtitle, width - 40, 16)
 end
 
 -- 1. The passives that count in this socket and what your seed made of them.
@@ -456,7 +457,7 @@ local function drawSocket(build, state, x, y, width)
 	local worthX = cx + inner - 130
 	local textW = worthX - cx - 12
 	local function rowHeight(passive)
-		return ui.wrappedHeight(13, "UI", passive.original, textW, 17) + ui.wrappedHeight(14, "UI BOLD", passive.becomes, textW, 18) + 14
+		return ui.wrappedHeight(fontSize.body, "UI", passive.original, textW, 17) + ui.wrappedHeight(fontSize.body, "UI BOLD", passive.becomes, textW, 18) + 14
 	end
 	local rowsH = 0
 	for _, passive in ipairs(info.passives) do
@@ -467,7 +468,7 @@ local function drawSocket(build, state, x, y, width)
 		and "The passives you allocated that your seed changes. Another seed changes other passives."
 		or "The passives you allocated in this socket's radius. What a seed does depends on the socket: other sockets reach other passives."
 	local headerH = cardHeaderHeight(subtitle, width)
-	theme.box(x, y, width, headerH + rowsH + 8, colors.panel, colors.line, 12)
+	theme.box(x, y, width, headerH + rowsH + 8, colors.panel, colors.line, theme.radius.card)
 	local cy = cardHeader(x, y, "Your socket, with your seed " .. info.seed, subtitle, width)
 	local measured = false
 	for _, passive in ipairs(info.passives) do
@@ -476,14 +477,14 @@ local function drawSocket(build, state, x, y, width)
 			measured = true
 		end
 		local title = (passive.kind == "Keystone" and "Keystone: " or "") .. passive.original
-		local titleH = ui.wrapped(cx, cy, 13, "UI", colors.muted, title, textW, 17)
-		ui.wrapped(cx, cy + titleH, 14, "UI BOLD", colors.text, passive.becomes, textW, 18)
+		local titleH = ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, title, textW, 17)
+		ui.wrapped(cx, cy + titleH, fontSize.body, "UI BOLD", colors.text, passive.becomes, textW, 18)
 		local text, color = worthText(passive.worth)
-		theme.text(worthX, cy + 8, 14, "UI BOLD", color, text)
+		theme.text(worthX, cy + 8, fontSize.body, "UI BOLD", color, text)
 		cy = cy + rowHeight(passive)
 	end
 	if #info.passives == 0 then
-		theme.text(cx, cy, 14, "UI", colors.muted, "No allocated passives here for the jewel to change.")
+		theme.text(cx, cy, fontSize.body, "UI", colors.muted, "No allocated passives here for the jewel to change.")
 	end
 	return y + headerH + rowsH + 8 + 16
 end
@@ -536,7 +537,7 @@ local function drawStats(clicks, state, yours, x, y, width)
 	local valuesX = cx + inner - 170
 	local labelW = valuesX - cx - 40
 	local function rowHeight(stat)
-		return math.max(28, ui.wrappedHeight(14, "UI", stat.label, labelW, 18) + 10)
+		return math.max(28, ui.wrappedHeight(fontSize.body, "UI", stat.label, labelW, 18) + 10)
 	end
 	local rowsH = 0
 	for _, stat in ipairs(list) do
@@ -544,25 +545,22 @@ local function drawStats(clicks, state, yours, x, y, width)
 	end
 	local subtitle = "Every stat a seed can put on those passives, summed over them. Pick the ones you want: seeds are ranked by them."
 	local headerH = cardHeaderHeight(subtitle, width) + 22
-	theme.box(x, y, width, headerH + rowsH + 12, colors.panel, colors.line, 12)
+	theme.box(x, y, width, headerH + rowsH + 12, colors.panel, colors.line, theme.radius.card)
 	local cy = cardHeader(x, y, "Stats to look for", subtitle, width)
-	theme.text(valuesX, cy, 12, "UI", colors.faint, "Best seed")
-	theme.text(valuesX + 90, cy, 12, "UI", colors.faint, "Yours")
+	theme.text(valuesX, cy, fontSize.small, "UI", colors.faint, "Best seed")
+	theme.text(valuesX + 90, cy, fontSize.small, "UI", colors.faint, "Yours")
 	cy = cy + 22
 	for _, stat in ipairs(list) do
 		local rowH = rowHeight(stat)
 		local picked = state.picked[stat.label]
 		if clicks:hovered(cx - 6, cy - 4, inner + 12, rowH) then
-			theme.rect(cx - 6, cy - 4, inner + 12, rowH, colors.tile, 6)
+			theme.rect(cx - 6, cy - 4, inner + 12, rowH, colors.raised, theme.radius.control)
 		end
-		theme.box(cx, cy, 18, 18, picked and "3A2C0E" or colors.tile, picked and colors.accent or "3D4B7A", 4)
-		if picked then
-			theme.text(cx + 9, cy + 1, 13, "UI BOLD", colors.accentText, "x", "CENTER_X")
-		end
-		ui.wrapped(cx + 30, cy, 14, picked and "UI BOLD" or "UI", picked and colors.text or colors.muted, stat.label, labelW, 18)
-		theme.text(valuesX, cy, 14, "UI BOLD", colors.text, stat.best)
+		ui.drawCheck(cx, cy, picked)
+		ui.wrapped(cx + 30, cy, fontSize.body, picked and "UI BOLD" or "UI", picked and colors.text or colors.muted, stat.label, labelW, 18)
+		theme.text(valuesX, cy, fontSize.body, "UI BOLD", colors.text, stat.best)
 		local mine = groupValues(stat.keys, yours)
-		theme.text(valuesX + 90, cy, 14, "UI", mine and colors.text or colors.faint, mine or "-")
+		theme.text(valuesX + 90, cy, fontSize.body, "UI", mine and colors.text or colors.faint, mine or "-")
 		clicks:add({ x = cx - 6, y = cy - 4, w = inner + 12, h = rowH }, function()
 			state.picked[stat.label] = not picked or nil
 		end)
@@ -610,7 +608,7 @@ local function drawResults(build, clicks, state, ranking, x, y, width, batchSize
 	local lines, rowsH = { }, 0
 	for index = 1, shown do
 		lines[index] = seedLine(state, keys, ranking[index])
-		rowsH = rowsH + math.max(ui.wrappedHeight(13, "UI", lines[index], inner - 240, 17), 28) + 12
+		rowsH = rowsH + math.max(ui.wrappedHeight(fontSize.body, "UI", lines[index], inner - 240, 17), 28) + 12
 	end
 	local title
 	if #keys == 0 then
@@ -620,8 +618,8 @@ local function drawResults(build, clicks, state, ranking, x, y, width, batchSize
 	else
 		title = string.format("%d seeds give some of them; the best give %d of %d.", #ranking, ranking[1].count, #keys)
 	end
-	theme.box(x, y, width, 60 + rowsH, colors.panel, colors.line, 12)
-	theme.text(cx, y + 18, 15, "UI BOLD", colors.text, title)
+	theme.box(x, y, width, 60 + rowsH, colors.panel, colors.line, theme.radius.card)
+	theme.text(cx, y + 18, fontSize.heading, "UI BOLD", colors.text, title)
 	if #ranking > batchSize * state.batch then
 		local label = string.format("Next %d seeds", batchSize)
 		ui.button(clicks, x + width - ui.buttonWidth(label) - 12, y + 12, label, false, function() state.batch = state.batch + 1 end)
@@ -629,16 +627,12 @@ local function drawResults(build, clicks, state, ranking, x, y, width, batchSize
 	local cy = y + 56
 	for index = 1, shown do
 		local entry = ranking[index]
-		theme.text(cx, cy, 14, "UI BOLD", entry.seed == state.info.seed and colors.accentText or colors.text, "Seed " .. entry.seed)
-		theme.text(cx + 100, cy, 13, "UI", colors.faint, string.format("%d of %d", entry.count, #keys))
-		local lineH = ui.wrapped(cx + 150, cy, 13, "UI", colors.muted, lines[index], inner - 240, 17)
+		theme.text(cx, cy, fontSize.body, "UI BOLD", entry.seed == state.info.seed and colors.accentText or colors.text, "Seed " .. entry.seed)
+		theme.text(cx + 100, cy, fontSize.body, "UI", colors.faint, string.format("%d of %d", entry.count, #keys))
+		local lineH = ui.wrapped(cx + 150, cy, fontSize.body, "UI", colors.muted, lines[index], inner - 240, 17)
 		-- Try the seed in the build (Keep or Undo on the bar above the tabs).
 		if entry.seed ~= state.info.seed then
-			local w = theme.width(13, "UI", "Try") + 20
-			local bx = cx + inner - w
-			theme.box(bx, cy - 4, w, 26, clicks:hovered(bx, cy - 4, w, 26) and colors.track or colors.tile, "3D4B7A", 6)
-			theme.text(bx + 10, cy + 1, 13, "UI", colors.text, "Try")
-			clicks:add({ x = bx, y = cy - 4, w = w, h = 26 }, function() trial.timelessSeed(build, state.info.item, entry.seed) end)
+			ui.compactButton(clicks, cx + inner - ui.buttonWidth("Try"), cy - 3, "Try", nil, function() trial.timelessSeed(build, state.info.item, entry.seed) end)
 		end
 		cy = cy + math.max(lineH, 28) + 12
 	end
@@ -652,14 +646,11 @@ local function drawConquerorChoice(clicks, state, x, y)
 	if #ids < 2 or not info.conqueror then
 		return y
 	end
-	theme.text(x, y + 7, 13, "UI", colors.muted, "Search for:")
-	local cx = x + theme.width(13, "UI", "Search for:") + 12
+	theme.text(x, y + 7, fontSize.body, "UI", colors.muted, "Search for:")
+	local cx = x + theme.width(fontSize.body, "UI", "Search for:") + 12
 	for _, choice in ipairs({ { false, info.conqueror .. " only (same keystone)" }, { true, "any conqueror" } }) do
 		local active = state.anyConqueror == choice[1]
-		local w = theme.width(13, "UI BOLD", choice[2]) + 20
-		theme.box(cx, y, w, 28, active and "3A2C0E" or colors.tile, active and colors.accent or "3D4B7A", 6)
-		theme.text(cx + 10, y + 6, 13, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, choice[2])
-		clicks:add({ x = cx, y = y, w = w, h = 28 }, function() state.anyConqueror = choice[1] end)
+		local w = ui.compactButton(clicks, cx, y + 2, choice[2], { active = active }, function() state.anyConqueror = choice[1] end)
 		cx = cx + w + 6
 	end
 	return y + 44
@@ -669,25 +660,25 @@ end
 function timeless.draw(build, entry, clicks, x, y, width)
 	local state = stateFor(build, entry)
 	local info = state.info
-	theme.text(x, y, 13, "UI", colors.faint, "Find a timeless jewel on trade")
-	theme.text(x, y + 18, 26, "UI DISPLAY", "F0A868", UNIQUE_NAMES[info.jewelType] or entry.item.title or entry.item.name)
+	theme.text(x, y, fontSize.body, "UI", colors.faint, "Find a timeless jewel on trade")
+	theme.text(x, y + 20, fontSize.title, "UI BOLD", colors.rarityUnique, (UNIQUE_NAMES[info.jewelType] or entry.item.title or entry.item.name):upper())
 	if info.unsupported then
-		theme.text(x, y + 60, 14, "UI", colors.muted, "This jewel type isn't supported here yet; use PoB's own timeless finder on the tree.")
+		theme.text(x, y + 60, fontSize.body, "UI", colors.muted, "This jewel type isn't supported here yet; use PoB's own timeless finder on the tree.")
 		return nil
 	end
-	theme.text(x, y + 52, 14, "UI", colors.muted, string.format("Yours: seed %d%s.", info.seed, info.conqueror and (", " .. info.conqueror) or ""))
+	theme.text(x, y + 52, fontSize.body, "UI", colors.muted, string.format("Yours: seed %d%s.", info.seed, info.conqueror and (", " .. info.conqueror) or ""))
 	local cy = drawSocket(build, state, x, y + 84, width)
 	scan(state)
 	local seeds = state.seeds
 	if not seeds.done then
-		theme.text(x, cy, 15, "UI BOLD", colors.text, string.format("Reading every seed... %d%%", math.floor((seeds.progress or 0) * 100)))
+		theme.text(x, cy, fontSize.heading, "UI BOLD", colors.text, string.format("Reading every seed... %d%%", math.floor((seeds.progress or 0) * 100)))
 		return { summary = "Waiting for the seed check to finish.", bottom = cy + 30 }
 	end
 	if not state.picked and measuredAll(info) then
 		state.picked = defaultPicks(state)
 	end
 	if not state.picked then
-		theme.text(x, cy, 15, "UI BOLD", colors.text, "Measuring what each passive is worth...")
+		theme.text(x, cy, fontSize.heading, "UI BOLD", colors.text, "Measuring what each passive is worth...")
 		return { summary = "Waiting for the measures to finish.", bottom = cy + 30 }
 	end
 	local yours = seedTotals(info, info.seed)

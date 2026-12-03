@@ -3,9 +3,10 @@
 -- PoE1's and PoE2's Modules/Build.lua; when upstream renames something, fix it here.
 
 local theme = require("reskin.theme")
+local fontSize = theme.fontSize
 local maxroll = require("reskin.maxroll")
 local treeinfo = require("reskin.treeinfo")
-require("reskin.style").apply({ 0x0D / 255, 0x12 / 255, 0x26 / 255 })
+require("reskin.style").apply()
 require("reskin.controls").apply()
 
 -- The build list and other full screens paint a dimmed passive tree texture as background;
@@ -388,7 +389,7 @@ function buildMode:Init(...)
 	focus.setupTree(self)
 	itemsView.setup(self, { findOnTrade = function(slotName) openTrade(self, slotName) end }, shell.viewport)
 	skillsView.setup(self, shell.viewport)
-	assumptionsView.setup(self, shell.viewport, { withoutBuffs = damageWithoutBuffs })
+	assumptionsView.setup(self, shell.viewport)
 	framed.setup(self, shell.viewport)
 	sharing.setup(self, shell.viewport)
 	require("reskin.poe2").apply(self)
@@ -443,9 +444,9 @@ end
 local itemButtons = { }
 
 local function drawSearchIcon(x, y, size, hover)
-	theme.box(x, y, size, size, hover and "2B3760" or "1E2947", hover and "7C8CFF" or "3D4B7A", 4)
+	theme.box(x, y, size, size, hover and theme.colors.raised or theme.colors.tile, hover and theme.colors.controlHover or theme.colors.control, 4)
 	local cx, cy, r = x + size * 0.44, y + size * 0.44, size * 0.22
-	theme.fill(hover and "FFFFFF" or theme.colors.muted)
+	theme.fill(hover and theme.colors.strong or theme.colors.muted)
 	for step = 0, 11 do
 		local a1, a2 = step / 12 * math.pi * 2, (step + 1) / 12 * math.pi * 2
 		local ix1, iy1 = cx + math.cos(a1) * (r - 1.2), cy + math.sin(a1) * (r - 1.2)
@@ -475,9 +476,9 @@ local function drawItemsTabButtons(build)
 			if hover then
 				SetDrawLayer(1, 5)
 				local tip = "Find a similar item on trade"
-				local tipW = theme.width(14, "UI", tip) + 20
-				theme.box(button.x + size + 6, button.y - 4, tipW, 26, "131A33", "7C8CFF", 6)
-				theme.text(button.x + size + 16, button.y + 1, 14, "UI", theme.colors.text, tip)
+				local tipW = theme.width(fontSize.body, "UI", tip) + 20
+				theme.box(button.x + size + 6, button.y - 4, tipW, 26, theme.colors.chrome, theme.colors.controlHover, 6)
+				theme.text(button.x + size + 16, button.y + 1, fontSize.body, "UI", theme.colors.text, tip)
 				SetDrawLayer(1, 0)
 			end
 			table.insert(itemButtons, button)
@@ -583,8 +584,6 @@ function buildMode:OnFrame(inputEvents)
 			stats.input(self, inputEvents, tabViewport())
 		elseif self.viewMode == "SKILLS" then
 			skillsView.input(self, inputEvents)
-		elseif self.viewMode == "CONFIG" then
-			assumptionsView.input(self, inputEvents)
 		elseif self.viewMode == "IMPORT" then
 			sharing.input(self, inputEvents)
 		elseif self.viewMode == "NOTES" then
@@ -631,13 +630,6 @@ function buildMode:OnFrame(inputEvents)
 		if not ok then
 			SetViewport()
 			reportError("Import / Export", err)
-		end
-	end
-	if view == "CONFIG" then
-		local ok, err = pcall(assumptionsView.draw, self, tabViewport())
-		if not ok then
-			SetViewport()
-			reportError("Assumptions", err)
 		end
 	end
 	if view == "SKILLS" then

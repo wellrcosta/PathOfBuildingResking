@@ -6,6 +6,7 @@ local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local poe2 = require("reskin.poe2")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local buildlist = { }
 
@@ -54,14 +55,14 @@ end
 local function drawHeader(listMode)
 	clicks:reset()
 	local left = main.screenW / 2 - HALF
-	theme.text(left, TOP, 30, "UI DISPLAY", colors.text, "Your builds")
+	theme.text(left, TOP + 4, fontSize.title, "UI BOLD", colors.text, "Your builds")
 	local game = poe2.active() and "Path of Exile 2" or "Path of Exile"
-	theme.text(left, TOP + 38, 14, "UI", colors.muted, game .. " builds, shared with the official Path of Building. Double-click one to open it.")
+	theme.text(left, TOP + 38, fontSize.body, "UI", colors.muted, game .. " builds, shared with the official Path of Building. Double-click one to open it.")
 	local label = "Import a build"
 	local x = main.screenW / 2 + HALF - 120 - 8 - ui.buttonWidth(label)
 	ui.button(clicks, x, TOP + 8, label, true, openImport)
 	local count = #listMode.list
-	theme.text(left + COLUMN_WIDTH, TOP + 122, 13, "UI", colors.faint, count == 1 and "1 entry" or (count .. " entries"), "RIGHT_X")
+	theme.text(left + COLUMN_WIDTH, TOP + 122, fontSize.body, "UI", colors.faint, count == 1 and "1 entry" or (count .. " entries"), "RIGHT_X")
 end
 
 function buildlist.apply()

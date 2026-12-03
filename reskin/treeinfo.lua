@@ -6,6 +6,7 @@ local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local focus = require("reskin.focus")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local treeinfo = { }
 
@@ -58,7 +59,7 @@ end
 -- The column at `rect`; `treeViewPort` is where the tree is drawn (for centering).
 function treeinfo.draw(build, rect, treeViewPort)
 	clicks:reset()
-	theme.rect(rect.x, rect.y, rect.w, rect.h, "131A33")
+	theme.rect(rect.x, rect.y, rect.w, rect.h, colors.chrome)
 	theme.rect(rect.x + rect.w - 1, rect.y, 1, rect.h, colors.line)
 	SetViewport(rect.x, rect.y, rect.w, rect.h)
 	clicks:at(rect.x, rect.y, rect)
@@ -68,15 +69,15 @@ function treeinfo.draw(build, rect, treeViewPort)
 	for _, section in ipairs(SECTIONS) do
 		local nodes = sectionNodes(build, section)
 		if #nodes > 0 then
-			theme.text(PAD, y, 12, "UI BOLD", colors.faint, section.title:upper() .. "  (" .. #nodes .. ")")
+			theme.text(PAD, y, fontSize.small, "UI BOLD", colors.faint, section.title:upper() .. "  (" .. #nodes .. ")")
 			y = y + 22
 			for _, node in ipairs(nodes) do
 				local top = y
-				y = y + ui.wrapped(PAD, y, 14, "UI BOLD", colors.text, node.dn or "?", width, 18)
+				y = y + ui.wrapped(PAD, y, fontSize.body, "UI BOLD", colors.text, node.dn or "?", width, 18)
 				local lines = statLines(node)
 				if section.details then
 					for _, line in ipairs(lines) do
-						y = y + ui.wrapped(PAD, y, 12, "UI", colors.muted, line, width, 16)
+						y = y + ui.wrapped(PAD, y, fontSize.small, "UI", colors.muted, line, width, 16)
 					end
 				end
 				y = y + 8
@@ -102,15 +103,15 @@ function treeinfo.draw(build, rect, treeViewPort)
 		local tipW = 320
 		local tipH = 16
 		for _, line in ipairs(hover.lines) do
-			tipH = tipH + ui.wrappedHeight(13, "UI", line, tipW - 24, 17)
+			tipH = tipH + ui.wrappedHeight(fontSize.body, "UI", line, tipW - 24, 17)
 		end
 		local tipY = math.min(hover.y, main.screenH - tipH - 30)
 		SetDrawLayer(nil, 50)
-		theme.box(rect.x + rect.w + 6, tipY, tipW, tipH + 26, colors.panel, colors.accent, 8)
-		theme.text(rect.x + rect.w + 18, tipY + 8, 14, "UI BOLD", colors.text, hover.node.dn or "")
+		theme.box(rect.x + rect.w + 6, tipY, tipW, tipH + 26, colors.panel, colors.accent, theme.radius.tile)
+		theme.text(rect.x + rect.w + 18, tipY + 8, fontSize.body, "UI BOLD", colors.text, hover.node.dn or "")
 		local ly = tipY + 30
 		for _, line in ipairs(hover.lines) do
-			ly = ly + ui.wrapped(rect.x + rect.w + 18, ly, 13, "UI", colors.muted, line, tipW - 24, 17)
+			ly = ly + ui.wrapped(rect.x + rect.w + 18, ly, fontSize.body, "UI", colors.muted, line, tipW - 24, 17)
 		end
 		SetDrawLayer(nil, 0)
 	end

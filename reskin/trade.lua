@@ -3,12 +3,14 @@
 -- ranking each mod by what the build loses without it, measured with PoB's calculator.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local dkjson = require("dkjson")
 local tradeHelpers = require("Classes.TradeHelpers")
 local buySimilar = require("Classes.CompareBuySimilar")
 local trial = require("reskin.trial")
 local jewelPreview = require("reskin.jewel_preview")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local trade = { }
 
@@ -545,36 +547,13 @@ end
 -- Drawing ------------------------------------------------------------------------------------
 
 local function chip(buttons, x, y, label, selected, onClick)
-	local w = theme.width(14, "UI", label) + 28
-	if selected then
-		theme.box(x, y, w, 32, "3A2C0E", colors.accent, 16)
-		theme.text(x + 14, y + 8, 14, "UI BOLD", colors.accentText, label)
-	else
-		theme.box(x, y, w, 32, colors.tile, "3D4B7A", 16)
-		theme.text(x + 14, y + 8, 14, "UI", colors.text, label)
-	end
-	table.insert(buttons, { x = x, y = y, w = w, h = 32, onClick = onClick })
+	local w, h = ui.buttonWidth(label), theme.metrics.button
+	ui.drawButton(x, y, w, h, label, { active = selected })
+	table.insert(buttons, { x = x, y = y, w = w, h = h, onClick = onClick })
 	return x + w + 8
 end
 
--- A thick line as a quad (for the check mark).
-local function stroke(x1, y1, x2, y2, width)
-	local dx, dy = x2 - x1, y2 - y1
-	local length = math.sqrt(dx * dx + dy * dy)
-	local nx, ny = -dy / length * width / 2, dx / length * width / 2
-	DrawImageQuad(nil, x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny)
-end
-
-local function checkbox(x, y, checked)
-	if checked then
-		theme.rect(x, y, 18, 18, colors.accent, 4)
-		theme.fill("231700")
-		stroke(x + 4, y + 9, x + 8, y + 13, 2.4)
-		stroke(x + 7.2, y + 13.4, x + 14, y + 5, 2.4)
-	else
-		theme.box(x, y, 18, 18, colors.ground, "3D4B7A", 4)
-	end
-end
+local checkbox = ui.drawCheck
 
 local function itemLines(item)
 	local groups = { }
@@ -602,7 +581,7 @@ local function drawItemCard(item, x, y, w)
 	for _, lines in ipairs(groups) do
 		local group = { }
 		for _, line in ipairs(lines) do
-			for _, part in ipairs(theme.wrap(14, "UI", line, w - 32)) do
+			for _, part in ipairs(theme.wrap(fontSize.body, "UI", line, w - 32)) do
 				table.insert(group, part)
 			end
 		end
@@ -613,19 +592,19 @@ local function drawItemCard(item, x, y, w)
 		height = height + #group * 20 + 17
 	end
 	SetDrawLayer(nil, 1)
-	theme.box(x, y, w, height, "0B0E1A", "7A6A2E", 10)
-	theme.rect(x + 1, y + 1, w - 2, 62, "2B2410", 9)
+	theme.box(x, y, w, height, colors.panel, colors.accentBorder, 10)
+	theme.rect(x + 1, y + 1, w - 2, 62, colors.accentFill, 9)
 	SetDrawLayer(nil, 2)
-	theme.text(x + w / 2, y + 12, 20, "UI DISPLAY", colors.text, nameColor .. (item.title or item.name or ""), "CENTER_X")
-	theme.text(x + w / 2, y + 36, 16, "UI DISPLAY", colors.text, nameColor .. (item.baseName or ""), "CENTER_X")
+	theme.text(x + w / 2, y + 14, fontSize.title, "UI BOLD", colors.text, nameColor .. (item.title or item.name or ""):upper(), "CENTER_X")
+	theme.text(x + w / 2, y + 38, fontSize.body, "UI", colors.muted, item.baseName or "", "CENTER_X")
 	local cy = y + 76
 	for _, group in ipairs(wrapped) do
 		for _, line in ipairs(group) do
-			theme.text(x + w / 2, cy, 14, "UI", "9DB0FF", line, "CENTER_X")
+			theme.text(x + w / 2, cy, fontSize.body, "UI", colors.link, line, "CENTER_X")
 			cy = cy + 20
 		end
 		cy = cy + 8
-		theme.rect(x + 24, cy, w - 48, 1, "3A3320")
+		theme.rect(x + 24, cy, w - 48, 1, colors.divider)
 		cy = cy + 9
 	end
 	return y + height
@@ -633,33 +612,32 @@ end
 
 -- One listing: its price, what it changes on your build, and Try (equip it for real).
 local function drawListing(state, buttons, index, price, x, y, width)
-	theme.text(x, y, 14, "UI BOLD", colors.accentText, price)
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.accentText, price)
 	local impact = listingImpact(state, index)
-	local tryW = theme.width(13, "UI", "Try") + 20
+	local tryW = ui.buttonWidth("Try")
 	local textX, textW = x + 100, width - 100 - tryW - 10
 	local height = 22
 	if impact == nil then
-		theme.text(textX, y + 1, 13, "UI", colors.faint, "measuring...")
+		theme.text(textX, y + 1, fontSize.body, "UI", colors.faint, "measuring...")
 	elseif not impact then
-		theme.text(textX, y + 1, 13, "UI", colors.faint, "can't be read")
+		theme.text(textX, y + 1, fontSize.body, "UI", colors.faint, "can't be read")
 	elseif #impact.parts == 0 then
-		theme.text(textX, y + 1, 13, "UI", colors.faint, "no change to your numbers")
+		theme.text(textX, y + 1, fontSize.body, "UI", colors.faint, "no change to your numbers")
 	else
 		local cx, cy = textX, y + 1
 		for _, part in ipairs(impact.parts) do
-			local w = theme.width(13, "UI BOLD", part.label) + 12
+			local w = theme.width(fontSize.body, "UI BOLD", part.label) + 12
 			if cx + w > textX + textW then
 				cx, cy = textX, cy + 18
 			end
-			theme.text(cx, cy, 13, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+			theme.text(cx, cy, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 			cx = cx + w
 		end
 		height = cy - y + 22
 	end
 	if impact then
 		local bx = x + width - tryW
-		theme.box(bx, y - 3, tryW, 24, colors.tile, "3D4B7A", 6)
-		theme.text(bx + 10, y + 1, 13, "UI", colors.text, "Try")
+		ui.drawButton(bx, y - 3, tryW, theme.metrics.buttonCompact, "Try")
 		table.insert(buttons, { x = bx, y = y - 3, w = tryW, h = 24, onClick = function()
 			trial.equip(state.build, state.slotName, impact.item, price .. " " .. (impact.item.title or impact.item.name or "item"))
 			state.closed = true
@@ -673,7 +651,7 @@ function trade.draw(state, screenW, screenH)
 	local buttons = { }
 	SetViewport()
 	SetDrawLayer(50, 0)
-	theme.fill("05070F", 0.78)
+	theme.fill(colors.scrim, 0.78)
 	DrawImage(nil, 0, 0, screenW, screenH)
 	table.insert(buttons, { x = 0, y = 0, w = screenW, h = screenH, onClick = function() end, backdrop = true })
 
@@ -683,21 +661,24 @@ function trade.draw(state, screenW, screenH)
 	local h = screenH - 64
 	local dialogBottom = y + h - 16
 	SetDrawLayer(50, 1)
-	theme.box(x, y, w, h, colors.panel, "3D4B7A", 14)
-	theme.rect(x + 1, y + 1, w - 2, 68, "131A33", 13)
+	theme.box(x, y, w, h, colors.panel, colors.control, theme.radius.dialog)
+	theme.rect(x + 1, y + 1, w - 2, 68, colors.chrome, theme.radius.dialog - 1)
+	theme.rect(x + 1, y + 60, w - 2, 9, colors.chrome)
+	theme.rect(x + 1, y + 69, w - 2, 1, colors.line)
 	SetDrawLayer(50, 2)
-	theme.text(x + 24, y + 14, 20, "UI BOLD", colors.text, "Find a similar item on trade")
-	theme.text(x + 24, y + 42, 14, "UI", colors.muted, state.slotName .. ", " .. (state.item.title or state.item.name or ""))
-	local closeX = x + w - 56
-	theme.box(closeX, y + 14, 40, 40, "131A33", "3D4B7A", 8)
-	theme.text(closeX + 20, y + 24, 16, "UI BOLD", colors.text, "X", "CENTER_X")
-	table.insert(buttons, { x = closeX, y = y + 14, w = 40, h = 40, onClick = function() state.closed = true end })
+	theme.text(x + 24, y + 14, fontSize.title, "UI BOLD", colors.text, "Find a similar item on trade")
+	theme.text(x + 24, y + 42, fontSize.body, "UI", colors.muted, state.slotName .. ", " .. (state.item.title or state.item.name or ""))
+	local closeLabel = "Close"
+	local closeW = ui.buttonWidth(closeLabel)
+	local closeX = x + w - 24 - closeW
+	ui.drawButton(closeX, y + 19, closeW, theme.metrics.button, closeLabel)
+	table.insert(buttons, { x = closeX, y = y + 19, w = closeW, h = theme.metrics.button, onClick = function() state.closed = true end })
 
 	local cardW = math.min(380, math.floor(w * 0.36))
 	local leftX, leftW = x + 24, w - cardW - 72
 	local cy = y + 92
 
-	theme.text(leftX, cy, 15, "UI BOLD", colors.text, "Item base")
+	theme.text(leftX, cy, fontSize.heading, "UI BOLD", colors.text, "Item base")
 	cy = cy + 28
 	local cx = leftX
 	for index, base in ipairs(state.bases) do
@@ -709,40 +690,40 @@ function trade.draw(state, screenW, screenH)
 	end
 	cy = cy + 52
 
-	theme.text(leftX, cy, 15, "UI BOLD", colors.text, "What your build needs from it")
+	theme.text(leftX, cy, fontSize.heading, "UI BOLD", colors.text, "What your build needs from it")
 	cy = cy + 24
-	theme.text(leftX, cy, 14, "UI", colors.muted, "Ordered by what your build loses without each one. Click to include or leave out.")
+	theme.text(leftX, cy, fontSize.body, "UI", colors.muted, "Ordered by what your build loses without each one. Click to include or leave out.")
 	cy = cy + 30
 	local shownSecondary = false
 	for _, entry in ipairs(state.entries) do
 		if not entry.matters and not shownSecondary then
 			shownSecondary = true
 			cy = cy + 6
-			theme.text(leftX, cy, 14, "UI", colors.muted, "Barely matters for your build. Leave these out to find it cheaper.")
+			theme.text(leftX, cy, fontSize.body, "UI", colors.muted, "Barely matters for your build. Leave these out to find it cheaper.")
 			cy = cy + 26
 		end
 		local rowH = 38
 		SetDrawLayer(50, 1)
 		if entry.matters then
-			theme.rect(leftX, cy, leftW, rowH, colors.tile, 8)
+			theme.box(leftX, cy, leftW, rowH, colors.tile, colors.control, theme.radius.tile)
 		else
-			theme.box(leftX, cy, leftW, rowH, colors.panel, "3D4B7A", 8)
+			theme.box(leftX, cy, leftW, rowH, colors.panel, colors.line, theme.radius.tile)
 		end
 		SetDrawLayer(50, 2)
 		checkbox(leftX + 12, cy + 10, entry.checked)
 		local impactW, minW = 200, 112
 		local textW = leftW - 44 - impactW - minW
 		local label = entry.formattedLines[1]
-		while theme.width(14, "UI", label) > textW and #label > 4 do
+		while theme.width(fontSize.body, "UI", label) > textW and #label > 4 do
 			label = label:sub(1, -6) .. "..."
 		end
 		resolveByText(entry)
 		if unsearchable(entry) then
 			entry.checked, entry.impact = false, "not searchable on the trade site"
 		end
-		theme.text(leftX + 42, cy + 10, 14, "UI", entry.checked and "9DB0FF" or colors.faint, label)
+		theme.text(leftX + 42, cy + 10, fontSize.body, "UI", entry.checked and colors.link or colors.faint, label)
 		local impactColor = entry.matters and ((entry.unmeasured or entry.impact:find("resistance")) and colors.warn or colors.bad) or colors.faint
-		theme.text(leftX + leftW - 14, cy + 10, 14, entry.matters and "UI BOLD" or "UI", impactColor, entry.impact, "RIGHT_X")
+		theme.text(leftX + leftW - 14, cy + 10, fontSize.body, entry.matters and "UI BOLD" or "UI", impactColor, entry.impact, "RIGHT_X")
 		table.insert(buttons, { x = leftX, y = cy, w = leftW, h = rowH, onClick = function() entry.checked = not entry.checked and not unsearchable(entry) end })
 		-- Minimum value with its own -/+ (added after the row so they are hit first).
 		if entry.value and not entry.isOption and entry.checked then
@@ -753,53 +734,51 @@ function trade.draw(state, screenW, screenH)
 				return function() entry.minOverride = math.floor((trade.minimum(entry, state.strictness) + delta) * 10 + 0.5) / 10 end
 			end
 			for _, control in ipairs({ { mx, "-", adjust(-step) }, { mx + minW - 26, "+", adjust(step) } }) do
-				theme.box(control[1], cy + 9, 22, 20, colors.panel, "3D4B7A", 5)
-				theme.text(control[1] + 11, cy + 10, 14, "UI BOLD", colors.text, control[2], "CENTER_X")
+				ui.drawButton(control[1], cy + 9, 22, 20, control[2])
 				table.insert(buttons, { x = control[1], y = cy + 9, w = 22, h = 20, onClick = control[3] })
 			end
-			theme.text(mx + minW / 2 - 2, cy + 10, 14, entry.minOverride and "UI BOLD" or "UI", entry.minOverride and colors.accentText or colors.text, "min " .. minimum, "CENTER_X")
+			theme.text(mx + minW / 2 - 2, cy + 10, fontSize.body, entry.minOverride and "UI BOLD" or "UI", entry.minOverride and colors.accentText or colors.text, "min " .. minimum, "CENTER_X")
 		end
 		cy = cy + rowH + 6
 	end
 	if #state.entries == 0 then
-		theme.text(leftX, cy, 14, "UI", colors.muted, "None of this item's mods can be searched for on the trade site.")
+		theme.text(leftX, cy, fontSize.body, "UI", colors.muted, "None of this item's mods can be searched for on the trade site.")
 		cy = cy + 24
 	end
 
 	-- Right column: the item, then how strict the search is, the league, and the actions.
 	local rightX = x + w - cardW - 24
 	cy = drawItemCard(state.item, rightX, y + 92, cardW) + 22
-	theme.text(rightX, cy, 15, "UI BOLD", colors.text, "Ask for at least")
-	theme.text(rightX + cardW, cy, 15, "UI BOLD", colors.accentText, state.strictness .. "% of each value", "RIGHT_X")
+	theme.text(rightX, cy, fontSize.heading, "UI BOLD", colors.text, "Ask for at least")
+	theme.text(rightX + cardW, cy, fontSize.heading, "UI BOLD", colors.accentText, state.strictness .. "% of each value", "RIGHT_X")
 	cy = cy + 28
 	cx = rightX
 	for _, percent in ipairs({ 60, 70, 80, 90, 100 }) do
 		cx = chip(buttons, cx, cy, percent .. "%", state.strictness == percent, function() state.strictness = percent end)
 	end
 	cy = cy + 38
-	theme.text(rightX, cy, 13, "UI", colors.faint, "Lower finds more and cheaper items.")
+	theme.text(rightX, cy, fontSize.body, "UI", colors.faint, "Lower finds more and cheaper items.")
 	cy = cy + 30
 
-	theme.text(rightX, cy, 15, "UI BOLD", colors.text, "League")
+	theme.text(rightX, cy, fontSize.heading, "UI BOLD", colors.text, "League")
 	cy = cy + 28
 	if leagues.list then
 		cx = rightX
 		for index = 1, math.min(MAX_LEAGUES, #leagues.list) do
 			local label = leagues.list[index]
-			if cx > rightX and cx + theme.width(14, "UI", label) + 28 > rightX + cardW then
+			if cx > rightX and cx + theme.width(fontSize.body, "UI", label) + 28 > rightX + cardW then
 				cx, cy = rightX, cy + 40
 			end
 			cx = chip(buttons, cx, cy, label, trade.league() == label, function() trade.setLeague(label) end)
 		end
 	else
-		theme.text(rightX, cy + 8, 14, "UI", colors.muted, "Loading leagues...")
+		theme.text(rightX, cy + 8, fontSize.body, "UI", colors.muted, "Loading leagues...")
 	end
 	cy = cy + 54
 
 	local checkLabel = state.prices and state.prices.loading and "Checking prices..." or "Check prices here"
-	theme.rect(rightX, cy, cardW, 44, colors.accent, 10)
-	theme.text(rightX + cardW / 2, cy + 12, 15, "UI BOLD", "231700", checkLabel, "CENTER_X")
-	table.insert(buttons, { x = rightX, y = cy, w = cardW, h = 44, onClick = function()
+	ui.drawButton(rightX, cy, cardW, 40, checkLabel, { primary = true })
+	table.insert(buttons, { x = rightX, y = cy, w = cardW, h = 40, onClick = function()
 		if not (state.prices and state.prices.loading) then
 			trade.checkPrices(state)
 		end
@@ -822,29 +801,28 @@ function trade.draw(state, screenW, screenH)
 	end
 	for index, action in ipairs({ { "Open on the trade site", openSite }, { "Copy link", copyLink } }) do
 		local bx = rightX + (index - 1) * (halfW + 10)
-		theme.box(bx, cy, halfW, 38, colors.panel, "3D4B7A", 10)
-		theme.text(bx + halfW / 2, cy + 10, 14, "UI", colors.text, action[1], "CENTER_X")
-		table.insert(buttons, { x = bx, y = cy, w = halfW, h = 38, onClick = action[2] })
+		ui.drawButton(bx, cy, halfW, theme.metrics.button + 4, action[1])
+		table.insert(buttons, { x = bx, y = cy, w = halfW, h = theme.metrics.button + 4, onClick = action[2] })
 	end
 	cy = cy + 46
 	if state.message then
-		theme.text(rightX + cardW / 2, cy, 13, "UI", colors.muted, state.message, "CENTER_X")
+		theme.text(rightX + cardW / 2, cy, fontSize.body, "UI", colors.muted, state.message, "CENTER_X")
 		cy = cy + 20
 	end
 	local prices = state.prices
 	if prices and not prices.loading then
 		cy = cy + 4
 		if prices.error then
-			theme.text(rightX, cy, 14, "UI", colors.bad, prices.error)
+			theme.text(rightX, cy, fontSize.body, "UI", colors.bad, prices.error)
 		elseif prices.total == 0 then
-			theme.text(rightX, cy, 14, "UI", colors.warn, "Nothing listed. Lower the values or leave some mods out.")
+			theme.text(rightX, cy, fontSize.body, "UI", colors.warn, "Nothing listed. Lower the values or leave some mods out.")
 		else
-			theme.text(rightX, cy, 14, "UI BOLD", colors.text, string.format("%s listed. Cheapest first, and what each does to your build:", theme.number(prices.total)))
+			theme.text(rightX, cy, fontSize.body, "UI BOLD", colors.text, string.format("%s listed. Cheapest first, and what each does to your build:", theme.number(prices.total)))
 			cy = cy + 24
 			for index, price in ipairs(prices.list) do
 				-- Listings that don't fit are named, not cut: the rest are on the trade site.
 				if cy + 40 > dialogBottom then
-					theme.text(rightX, cy, 13, "UI", colors.muted, string.format("%d more cheap ones on the trade site.", #prices.list - index + 1))
+					theme.text(rightX, cy, fontSize.body, "UI", colors.muted, string.format("%d more cheap ones on the trade site.", #prices.list - index + 1))
 					break
 				end
 				cy = drawListing(state, buttons, index, price, rightX, cy, cardW)

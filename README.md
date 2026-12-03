@@ -35,14 +35,18 @@ src/font.rs      port of SimpleGraphic's bitmap font renderer (exact metrics)
 src/ttf.rs       TrueType fonts ("UI", "UI BOLD", "UI DISPLAY") for the reskin
 reskin/*.lua     the reskin layer, same code for both games:
                    init.lua        hooks PoB's build screen (tabs, input, saving)
+                   palette.lua     the theme's colors (graphite surfaces, amber accent, states)
+                   metrics.lua     the theme's sizes: type scale, corner radii, control heights
+                   ui.lua          shared components (cards, buttons, checks, chips, dropdowns)
                    style.lua       app-wide palette and UI font for PoB's own screens
-                   controls.lua    restyled buttons
+                   controls.lua    PoB's buttons, fields and dropdowns in the shared look
                    sidebar.lua     section titles in the sidebar stat list
                    overview.lua    Overview tab (damage, defense, what to know, gear)
                    guide.lua       Guide tab: where a guide build's damage/defense comes from
                    trade.lua       "find a similar item" trade search
                    assumptions.lua buffs/conditions a build's numbers depend on
-assets/fonts     Atkinson Hyperlegible and Alegreya SC (SIL Open Font License, see *-OFL.txt)
+assets/fonts     Inter with tabular digits, built by scripts/gen_ui_fonts.py (SIL Open Font
+                 License, see Inter-OFL.txt)
 assets/icon      app icons (PoB's icon on the reskin's palette; "2" badge for PoE2), embedded
                  in the Windows executables by build.rs
 src/input.rs     miniquad events -> SimpleGraphic key names

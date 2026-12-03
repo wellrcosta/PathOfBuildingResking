@@ -12,6 +12,7 @@ local focus = require("reskin.focus")
 local art = require("reskin.art")
 local runes = require("reskin.runes")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local items = { }
 
@@ -26,10 +27,10 @@ local SCROLL_STEP = 60
 local OTHER_SLOTS = { Head = true, Body = true, Arm = true, Leg = true }
 
 local RARITY_COLORS = {
-	RARE = "FFE04D",
-	UNIQUE = "F0A868",
-	RELIC = "7FE0A8",
-	MAGIC = "9DAEFF",
+	RARE = colors.rarityRare,
+	UNIQUE = colors.rarityUnique,
+	RELIC = colors.rarityRelic,
+	MAGIC = colors.rarityMagic,
 	NORMAL = colors.text,
 }
 
@@ -292,7 +293,7 @@ local function iconFor(slot, item)
 end
 
 local function drawIcon(slot, item, x, y, size)
-	theme.rect(x, y, size, size, "0E1428", 8)
+	theme.rect(x, y, size, size, colors.well, 8)
 	local image = art.image(item)
 	local icon = not image and iconFor(slot, item)
 	if image then
@@ -322,7 +323,7 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	local item = itemsTab.items[slot.selItemId]
 	local selected = state.selected == slot.slotName
 	local isHovered = hovered(x, y, w, h)
-	local fill = selected and colors.tile or isHovered and "1A2443" or colors.panel
+	local fill = selected and colors.tile or isHovered and colors.raised or colors.panel
 	theme.box(x, y, w, h, fill, selected and colors.accent or colors.line, 10)
 	local iconSize = math.min(ICON_SIZE, h - 16)
 	drawIcon(slot, item, x + 10, y + (h - iconSize) / 2, iconSize)
@@ -331,13 +332,13 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 	if not item then
 		local reason = twoHandedReason(itemsTab, slot)
 		local label = reason and ("Empty: " .. reason) or ("Empty " .. (slot.label or slot.slotName))
-		ui.fitted(tx, y + h / 2 - 9, 16, "UI", colors.faint, label, textW)
+		ui.fitted(tx, y + h / 2 - 9, fontSize.body, "UI", colors.faint, label, textW)
 	else
 		local loss, lossColor = lossText(impacts[slot.slotName])
-		local lossW = loss and theme.width(14, "UI BOLD", loss) + 10 or 0
+		local lossW = loss and theme.width(fontSize.body, "UI BOLD", loss) + 10 or 0
 		local twoLines = h > SMALL_CARD_HEIGHT
 		local nameY = twoLines and y + 13 or y + h / 2 - 9
-		ui.fitted(tx, nameY, 16, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW - (twoLines and 0 or lossW), nil, twoLines)
+		ui.fitted(tx, nameY, fontSize.heading, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW - (twoLines and 0 or lossW), nil, twoLines)
 		local secondY = twoLines and y + h - 28 or nameY + 1
 		if twoLines then
 			local base = subtitle or item.baseName or ""
@@ -345,10 +346,10 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 			if #abyss > 0 then
 				base = base .. " · abyss: " .. table.concat(abyss, ", ")
 			end
-			ui.fitted(tx, secondY, 14, "UI", colors.muted, base, textW - lossW)
+			ui.fitted(tx, secondY, fontSize.body, "UI", colors.muted, base, textW - lossW)
 		end
 		if loss then
-			theme.text(x + w - 12, secondY, 14, "UI BOLD", lossColor, loss, "RIGHT_X")
+			theme.text(x + w - 12, secondY, fontSize.body, "UI BOLD", lossColor, loss, "RIGHT_X")
 		end
 		if isHovered then
 			state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
@@ -370,7 +371,7 @@ local function drawCardGrid(itemsTab, title, slots, x, y, width, columns, height
 	if #slots == 0 then
 		return y
 	end
-	theme.text(x, y, 17, "UI BOLD", colors.text, title)
+	theme.text(x, y, fontSize.value, "UI BOLD", colors.text, title)
 	y = y + 30
 	local cardW = (width - GAP * (columns - 1)) / columns
 	for index, slot in ipairs(slots) do
@@ -418,7 +419,7 @@ local function drawSlotRunes(item, x, y, w, h)
 		local name = item.runes[index]
 		local filled = name and name ~= "None"
 		local isHovered = hovered(rx, ry, size, size)
-		theme.box(rx, ry, size, size, "0B1020", isHovered and colors.accent or colors.line, size / 2)
+		theme.box(rx, ry, size, size, colors.well, isHovered and colors.accent or colors.line, size / 2)
 		local image = filled and art.rune(name)
 		if image then
 			art.draw(image, rx + 1, ry + 1, size - 2, size - 2)
@@ -430,18 +431,18 @@ local function drawSlotRunes(item, x, y, w, h)
 	end
 end
 
--- One inventory slot: the item's rarity on its border, PoB's slot icon, and on the bigger
--- slots its name and what it is worth to the build. Hover shows the full item.
+-- One inventory slot: PoB's slot icon, and on the bigger slots the item's name (in its
+-- rarity color) and what it is worth to the build. Hover shows the full item.
 local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
 	local item = itemsTab.items[slot.selItemId]
 	local selected = state.selected == slot.slotName
 	local isHovered = hovered(x, y, w, h)
 	local rarity = item and (RARITY_COLORS[item.rarity] or colors.text)
-	local border = selected and colors.accent or rarity or colors.line
+	local border = selected and colors.accent or isHovered and colors.controlHover or colors.line
 	if selected then
 		theme.rect(x - 2, y - 2, w + 4, h + 4, colors.accent, 8)
 	end
-	theme.box(x, y, w, h, isHovered and "1A2443" or (item and "141B36" or "0F1530"), border, 6)
+	theme.box(x, y, w, h, isHovered and colors.raised or (item and colors.tile or colors.well), border, 6)
 	-- Two cells wide or more: room for the name. Narrow slots (rings, flasks) show the item on hover.
 	local big = w > cell * 1.5
 	local iconSize = math.min(w, h) * (big and 0.5 or 0.72)
@@ -459,29 +460,29 @@ local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
 	if item and big then
 		local loss, lossColor = lossText(impacts[slot.slotName])
 		if loss then
-			theme.fill("0B1020", 0.8)
+			theme.fill(colors.well, 0.8)
 			DrawRoundedRect(x + 1, y + 1, w - 2, 20, 5)
-			theme.text(x + w / 2, y + 4, 12, "UI BOLD", lossColor, loss, "CENTER_X")
+			theme.text(x + w / 2, y + 4, fontSize.small, "UI BOLD", lossColor, loss, "CENTER_X")
 		end
 		-- One cell high (belt): the name would cover the art; it is on hover.
 		if h > cell * 1.5 then
-			local nameH = ui.wrappedHeight(13, "UI BOLD", itemName(item), w - 10, 15)
-			theme.fill("0B1020", 0.8)
+			local nameH = ui.wrappedHeight(fontSize.body, "UI BOLD", itemName(item), w - 10, 15)
+			theme.fill(colors.well, 0.8)
 			DrawRoundedRect(x + 1, y + h - nameH - 9, w - 2, nameH + 8, 5)
-			ui.wrapped(x + w / 2, y + h - nameH - 5, 13, "UI BOLD", rarity, itemName(item), w - 10, 15, "CENTER_X")
+			ui.wrapped(x + w / 2, y + h - nameH - 5, fontSize.body, "UI BOLD", rarity, itemName(item), w - 10, 15, "CENTER_X")
 		end
 	elseif item and h > w then
 		-- A flask: only the percentage it is worth.
 		local impact = impacts[slot.slotName]
 		local loss, lossColor = lossText(impact)
 		if loss and impact and math.max(impact.damage, impact.defense) >= 0.01 then
-			theme.fill("0B1020", 0.8)
+			theme.fill(colors.well, 0.8)
 			DrawRoundedRect(x + 1, y + 1, w - 2, 20, 5)
-			theme.text(x + w / 2, y + 4, 12, "UI BOLD", lossColor, loss:match("^%S+"), "CENTER_X")
+			theme.text(x + w / 2, y + 4, fontSize.small, "UI BOLD", lossColor, loss:match("^%S+"), "CENTER_X")
 		end
 	elseif not item and big and h > cell * 1.5 then
 		local reason = twoHandedReason(itemsTab, slot)
-		ui.wrapped(x + w / 2, y + h - 40, 12, "UI", colors.faint, reason or ("Empty " .. (slot.label or slot.slotName)), w - 10, 15, "CENTER_X")
+		ui.wrapped(x + w / 2, y + h - 40, fontSize.small, "UI", colors.faint, reason or ("Empty " .. (slot.label or slot.slotName)), w - 10, 15, "CENTER_X")
 	end
 	if item then
 		drawSlotRunes(item, x, y, w, h)
@@ -518,7 +519,7 @@ end
 
 -- Draws the doll; returns the y below it and the gear slots it has no place for.
 local function drawDoll(itemsTab, groups, x, y, width, impacts)
-	theme.text(x, y, 17, "UI BOLD", colors.text, "Equipped")
+	theme.text(x, y, fontSize.value, "UI BOLD", colors.text, "Equipped")
 	y = y + 30
 	local cell = math.min(DOLL_MAX_CELL, math.floor((width - DOLL_GAP * (DOLL_COLUMNS - 1)) / DOLL_COLUMNS))
 	local step = cell + DOLL_GAP
@@ -530,8 +531,7 @@ local function drawDoll(itemsTab, groups, x, y, width, impacts)
 		for index, label in ipairs({ "I", "II" }) do
 			local active = (index == 2) == second
 			local bx = px + (index - 1) * 40
-			theme.box(bx, y, 36, 26, active and "3A2C0E" or (hovered(bx, y, 36, 26) and colors.track or colors.tile), active and colors.accent or "3D4B7A", 6)
-			theme.text(bx + 18, y + 5, 14, "UI BOLD", active and colors.accentText or colors.muted, label, "CENTER_X")
+			ui.drawButton(bx, y, 36, 26, label, { active = active, hovered = hovered(bx, y, 36, 26) })
 			addButton({ x = bx, y = y, w = 36, h = 26 }, function()
 				local button = itemsTab.controls["weaponSwap" .. index]
 				if button and button.onClick and not active then
@@ -589,7 +589,7 @@ local function drawJewels(build, x, y, width, impacts)
 	if #list == 0 then
 		return y
 	end
-	theme.text(x, y, 17, "UI BOLD", colors.text, "Jewels in your tree")
+	theme.text(x, y, fontSize.value, "UI BOLD", colors.text, "Jewels in your tree")
 	local label = "Find jewels on trade"
 	ui.button(clicks, x + width - ui.buttonWidth(label), y - 6, label, false, function()
 		jewels.open(state.build, nil, state.actions.findOnTrade)
@@ -604,11 +604,11 @@ local function drawJewels(build, x, y, width, impacts)
 			end
 		end
 		if #entries > 0 then
-			local groupW = math.max(#entries * JEWEL_COLUMN, theme.width(12, "UI BOLD", group.title:upper()) + 12)
+			local groupW = math.max(#entries * JEWEL_COLUMN, theme.width(fontSize.small, "UI BOLD", group.title:upper()) + 12)
 			if gx > x and gx + groupW > x + width then
 				gx, rowTop = x, rowBottom + 12
 			end
-			theme.text(gx, rowTop, 12, "UI BOLD", colors.faint, group.title:upper())
+			theme.text(gx, rowTop, fontSize.small, "UI BOLD", colors.faint, group.title:upper())
 			local columnBottom = rowTop
 			for index, entry in ipairs(entries) do
 				local slot = build.itemsTab.sockets[entry.nodeId]
@@ -616,7 +616,7 @@ local function drawJewels(build, x, y, width, impacts)
 				drawDollSlot(build.itemsTab, slot, sx, sy, JEWEL_SQUARE, JEWEL_SQUARE, impacts, JEWEL_SQUARE)
 				-- A rare still called PoB's default "New Item" says more by its base.
 				local name = itemName(entry.item) == "New Item" and entry.item.baseName or itemName(entry.item)
-				local nameH = ui.wrapped(sx + JEWEL_SQUARE / 2, sy + JEWEL_SQUARE + 4, 11, "UI", colors.muted, name, JEWEL_COLUMN - 8, 13, "CENTER_X")
+				local nameH = ui.wrapped(sx + JEWEL_SQUARE / 2, sy + JEWEL_SQUARE + 4, fontSize.small, "UI", colors.muted, name, JEWEL_COLUMN - 8, 13, "CENTER_X")
 				columnBottom = math.max(columnBottom, sy + JEWEL_SQUARE + 4 + nameH)
 			end
 			rowBottom = math.max(rowBottom, columnBottom)
@@ -636,10 +636,10 @@ end
 -- Your attributes against the highest requirement of your gear and gems, as PoB's sidebar has it.
 local function drawAttributes(build, x, y, width)
 	local output = build.calcsTab.mainOutput or { }
-	theme.box(x, y, width, 40, colors.panel, colors.line, 10)
-	theme.text(x + 14, y + 11, 15, "UI BOLD", colors.text, "Attributes")
+	theme.box(x, y, width, 40, colors.panel, colors.line, theme.radius.card)
+	theme.text(x + 14, y + 11, fontSize.heading, "UI BOLD", colors.text, "Attributes")
 	if not requirementsApply(build) then
-		theme.text(x + width - 14, y + 11, 14, "UI", colors.faint, "Your build ignores attribute requirements", "RIGHT_X")
+		theme.text(x + width - 14, y + 11, fontSize.body, "UI", colors.faint, "Your build ignores attribute requirements", "RIGHT_X")
 	end
 	local cx = x + 120
 	for _, attribute in ipairs(ATTRIBUTES) do
@@ -647,8 +647,8 @@ local function drawAttributes(build, x, y, width)
 		local need = math.floor(theme.finite(output["Req" .. attribute.key]))
 		local short = need > have
 		local text = string.format("%s %d", attribute.label, have) .. (need > 0 and string.format(" / %d needed", need) or "")
-		theme.text(cx, y + 11, 15, "UI", short and colors.bad or colors.muted, text)
-		cx = cx + theme.width(15, "UI", text) + 28
+		theme.text(cx, y + 11, fontSize.body, "UI", short and colors.bad or colors.muted, text)
+		cx = cx + theme.width(fontSize.body, "UI", text) + 28
 	end
 	return y + 40 + 18
 end
@@ -670,14 +670,14 @@ local function drawItemSetMenu(itemsTab, x, y)
 	end
 	SetDrawLayer(nil, 20)
 	local list = itemsTab.itemSetOrderList
-	theme.box(x, y, 220, #list * 28 + 8, colors.panel, "3D4B7A", 8)
+	theme.box(x, y, 220, #list * 28 + 8, colors.panel, colors.control, theme.radius.tile)
 	for index, setId in ipairs(list) do
 		local set = itemsTab.itemSets[setId]
 		local rect = { x = x + 4, y = y + 4 + (index - 1) * 28, w = 212, h = 28 }
 		if hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(rect.x, rect.y, rect.w, rect.h, colors.tile, 6)
 		end
-		theme.text(rect.x + 10, rect.y + 6, 14, "UI", colors.text, set and set.title or "Default")
+		theme.text(rect.x + 10, rect.y + 6, fontSize.body, "UI", colors.text, set and set.title or "Default")
 		addButton(rect, function()
 			itemsTab:SetActiveItemSet(setId)
 			itemsTab:AddUndoState()
@@ -827,14 +827,14 @@ local function drawMods(item, x, y, width)
 			end
 		end
 		if #lines > 0 then
-			theme.text(x, y, 12, "UI BOLD", colors.faint, group[2])
+			theme.text(x, y, fontSize.small, "UI BOLD", colors.faint, group[2])
 			y = y + 20
 			for _, entry in ipairs(lines) do
 				local modLine = entry.modLine
 				local tags = modTags(modLine)
 				local text = entry.text .. (#tags > 0 and (theme.esc(colors.faint) .. "  " .. table.concat(tags, ", ")) or "")
-				for _, wrapped in ipairs(theme.wrap(14, "UI", text, width)) do
-					theme.text(x, y, 14, "UI", modLine.extra and colors.faint or colors.text, wrapped)
+				for _, wrapped in ipairs(theme.wrap(fontSize.body, "UI", text, width)) do
+					theme.text(x, y, fontSize.body, "UI", modLine.extra and colors.faint or colors.text, wrapped)
 					y = y + 20
 				end
 			end
@@ -842,7 +842,7 @@ local function drawMods(item, x, y, width)
 		end
 	end
 	if item.corrupted then
-		theme.text(x, y, 14, "UI BOLD", colors.bad, "Corrupted")
+		theme.text(x, y, fontSize.body, "UI BOLD", colors.bad, "Corrupted")
 		y = y + 24
 	end
 	return y
@@ -904,14 +904,14 @@ end
 
 local function drawProperties(build, item, x, y, width)
 	for _, row in ipairs(propertyRows(item)) do
-		theme.text(x, y, 14, "UI", colors.muted, row[1])
-		theme.text(x + width, y, 14, "UI BOLD", colors.text, row[2], "RIGHT_X")
+		theme.text(x, y, fontSize.body, "UI", colors.muted, row[1])
+		theme.text(x + width, y, fontSize.body, "UI BOLD", colors.text, row[2], "RIGHT_X")
 		y = y + 21
 	end
 	local requires = requirementText(build, item)
 	if requires then
-		for _, line in ipairs(theme.wrap(14, "UI", requires, width)) do
-			theme.text(x, y, 14, "UI", colors.muted, line)
+		for _, line in ipairs(theme.wrap(fontSize.body, "UI", requires, width)) do
+			theme.text(x, y, fontSize.body, "UI", colors.muted, line)
 			y = y + 21
 		end
 	end
@@ -922,8 +922,8 @@ local function drawSockets(item, x, y)
 	if not item.sockets or #item.sockets == 0 then
 		return y
 	end
-	local SOCKET_COLORS = { R = "FF6B6B", G = "5FD38A", B = "6FA8FF", W = colors.text, A = colors.faint }
-	theme.text(x, y + 2, 13, "UI", colors.muted, "Sockets")
+	local SOCKET_COLORS = { R = colors.socketR, G = colors.socketG, B = colors.socketB, W = colors.text, A = colors.faint }
+	theme.text(x, y + 2, fontSize.body, "UI", colors.muted, "Sockets")
 	local sx = x + 64
 	local lastGroup
 	for _, socket in ipairs(item.sockets) do
@@ -989,36 +989,35 @@ end
 
 local function drawSwapRow(build, slot, item, x, y, width)
 	local itemsTab = build.itemsTab
-	local equipW = theme.width(13, "UI", "Equip") + 20
+	local equipW = ui.buttonWidth("Equip")
 	local textW = width - equipW - 12
-	local cy = y + ui.wrapped(x, y, 14, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW, 18)
+	local cy = y + ui.wrapped(x, y, fontSize.body, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW, 18)
 	local where = equippedIn(itemsTab, item.id)
-	cy = cy + ui.wrapped(x, cy, 12, "UI", colors.faint, (item.baseName or "") .. (where and ("  ·  now in " .. where) or ""), textW, 16)
+	cy = cy + ui.wrapped(x, cy, fontSize.small, "UI", colors.faint, (item.baseName or "") .. (where and ("  ·  now in " .. where) or ""), textW, 16)
 	local impact = not changesTree(item) and swapImpact(build, slot, item)
 	if changesTree(item) then
-		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
+		cy = cy + ui.wrapped(x, cy, fontSize.body, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
 	elseif impact == nil then
-		theme.text(x, cy, 13, "UI", colors.faint, "measuring...")
+		theme.text(x, cy, fontSize.body, "UI", colors.faint, "measuring...")
 		cy = cy + 18
 	elseif not impact or #impact.parts == 0 then
-		theme.text(x, cy, 13, "UI", colors.faint, impact and "no change to your numbers" or "can't be measured here")
+		theme.text(x, cy, fontSize.body, "UI", colors.faint, impact and "no change to your numbers" or "can't be measured here")
 		cy = cy + 18
 	else
 		local cx = x
 		for _, part in ipairs(impact.parts) do
-			local w = theme.width(13, "UI BOLD", part.label) + 12
+			local w = theme.width(fontSize.body, "UI BOLD", part.label) + 12
 			if cx + w > x + textW then
 				cx, cy = x, cy + 18
 			end
-			theme.text(cx, cy, 13, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+			theme.text(cx, cy, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 			cx = cx + w
 		end
 		cy = cy + 18
 	end
 	-- Equip opens the side-by-side compare, which equips from there.
 	local bx = x + width - equipW
-	theme.box(bx, y, equipW, 24, hovered(bx, y, equipW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-	theme.text(bx + 10, y + 4, 13, "UI", colors.text, "Equip")
+	ui.drawButton(bx, y, equipW, 24, "Equip", { hovered = hovered(bx, y, equipW, 24) })
 	addButton({ x = bx, y = y, w = equipW, h = 24 }, function() state.compare = { slotName = slot.slotName, item = item } end)
 	return math.max(cy, y + 28) + 10
 end
@@ -1050,7 +1049,7 @@ local function drawSwaps(itemsTab, slot, x, y, width)
 	end
 	if #options == 0 then
 		local text = slot.selItemId == 0 and "None of your items fits here. Paste one with Ctrl+V, or create one." or "None of your other items fits here."
-		return y + ui.wrapped(x, y, 14, "UI", colors.muted, text, width, 20) + 10
+		return y + ui.wrapped(x, y, fontSize.body, "UI", colors.muted, text, width, 20) + 10
 	end
 	local values = state.swaps and state.swaps.slotName == slot.slotName and state.swaps.values or { }
 	table.sort(options, function(a, b)
@@ -1062,9 +1061,9 @@ local function drawSwaps(itemsTab, slot, x, y, width)
 		end
 		return itemName(a) < itemName(b)
 	end)
-	theme.text(x, y, 15, "UI BOLD", colors.text, string.format("Your items that fit here (%d)", #options))
+	theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, string.format("Your items that fit here (%d)", #options))
 	y = y + 22
-	y = y + ui.wrapped(x, y, 12, "UI", colors.faint, "What each one changes in this slot, best first.", width, 16) + 8
+	y = y + ui.wrapped(x, y, fontSize.small, "UI", colors.faint, "What each one changes in this slot, best first.", width, 16) + 8
 	for _, item in ipairs(options) do
 		y = drawSwapRow(build, slot, item, x, y, width)
 	end
@@ -1182,37 +1181,36 @@ end
 local function drawPastedSlot(build, slot, x, y, width)
 	local itemsTab = build.itemsTab
 	local current = itemsTab.items[slot.selItemId]
-	local equipW = theme.width(13, "UI", "Equip") + 20
+	local equipW = ui.buttonWidth("Equip")
 	local textW = width - equipW - 12
-	theme.text(x, y, 14, "UI BOLD", colors.text, slotLabel(build, slot))
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.text, slotLabel(build, slot))
 	local cy = y + 20
-	cy = cy + ui.wrapped(x, cy, 13, "UI", colors.faint, current and ("instead of " .. itemName(current)) or "empty now", textW, 17)
+	cy = cy + ui.wrapped(x, cy, fontSize.body, "UI", colors.faint, current and ("instead of " .. itemName(current)) or "empty now", textW, 17)
 	local cx = x
 	if changesTree(state.pasted.item) then
-		cy = cy + ui.wrapped(x, cy, 13, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
+		cy = cy + ui.wrapped(x, cy, fontSize.body, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
 	else
 		local impact = pastedImpact(build, slot.slotName)
 		if impact == nil then
-			theme.text(x, cy, 13, "UI", colors.faint, "measuring...")
+			theme.text(x, cy, fontSize.body, "UI", colors.faint, "measuring...")
 			cy = cy + 18
 		elseif not impact or #impact == 0 then
-			theme.text(x, cy, 13, "UI", colors.faint, impact and "no change to your numbers" or "can't be measured here")
+			theme.text(x, cy, fontSize.body, "UI", colors.faint, impact and "no change to your numbers" or "can't be measured here")
 			cy = cy + 18
 		else
 			for _, part in ipairs(impact) do
-				local w = theme.width(13, "UI BOLD", part.label) + 12
+				local w = theme.width(fontSize.body, "UI BOLD", part.label) + 12
 				if cx + w > x + textW then
 					cx, cy = x, cy + 18
 				end
-				theme.text(cx, cy, 13, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+				theme.text(cx, cy, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 				cx = cx + w
 			end
 			cy = cy + 18
 		end
 	end
 	local bx = x + width - equipW
-	theme.box(bx, y, equipW, 24, hovered(bx, y, equipW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-	theme.text(bx + 10, y + 4, 13, "UI", colors.text, "Equip")
+	ui.drawButton(bx, y, equipW, 24, "Equip", { hovered = hovered(bx, y, equipW, 24) })
 	clicks:add({ x = bx, y = y, w = equipW, h = 24 }, function()
 		state.compare = { slotName = slot.slotName, item = state.pasted.item, pasted = true }
 	end)
@@ -1224,9 +1222,9 @@ local function drawPasted(build, width)
 	local item = pasted.item
 	local inner = width - PAD * 2
 	local cx, cy = PAD, 20 - state.detailScroll
-	theme.text(cx, cy, 13, "UI", colors.faint, "Pasted item (Ctrl+V)")
-	cy = cy + 18 + ui.wrapped(cx, cy + 18, 24, "UI DISPLAY", RARITY_COLORS[item.rarity] or colors.text, itemName(item), inner, 28)
-	theme.text(cx, cy + 4, 13, "UI", colors.muted, (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or ""))
+	theme.text(cx, cy, fontSize.body, "UI", colors.faint, "Pasted item (Ctrl+V)")
+	cy = cy + 18 + ui.wrapped(cx, cy + 18, fontSize.title, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item):upper(), inner, 26)
+	theme.text(cx, cy + 4, fontSize.body, "UI", colors.muted, (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or ""))
 	cy = cy + 30
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, cy, "Close", false, function() state.pasted = nil end) + 8
@@ -1240,11 +1238,11 @@ local function drawPasted(build, width)
 		openEditor()
 	end)
 	cy = cy + 48
-	theme.text(cx, cy, 16, "UI BOLD", colors.text, "Where it fits, and what it changes")
+	theme.text(cx, cy, fontSize.heading, "UI BOLD", colors.text, "Where it fits, and what it changes")
 	cy = cy + 28
 	local slots = pastedSlots(build, item)
 	if #slots == 0 then
-		cy = cy + ui.wrapped(cx, cy, 14, "UI", colors.muted, "No slot of your build takes this item (a jewel needs an allocated socket).", inner, 18) + 8
+		cy = cy + ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, "No slot of your build takes this item (a jewel needs an allocated socket).", inner, 18) + 8
 	end
 	for _, slot in ipairs(slots) do
 		cy = drawPastedSlot(build, slot, cx, cy, inner)
@@ -1262,33 +1260,33 @@ local function drawDetailContent(build, width)
 	local inner = width - PAD * 2
 	local cx, cy = PAD, 20 - state.detailScroll
 	if not slot then
-		theme.text(cx, cy, 16, "UI BOLD", colors.text, "Pick a slot")
-		theme.text(cx, cy + 28, 14, "UI", colors.muted, "Click a card to see the item and what it gives you.")
+		theme.text(cx, cy, fontSize.heading, "UI BOLD", colors.text, "Pick a slot")
+		theme.text(cx, cy + 28, fontSize.body, "UI", colors.muted, "Click a card to see the item and what it gives you.")
 		return cy + 60
 	end
 	local item = itemsTab.items[slot.selItemId]
-	theme.text(cx, cy, 13, "UI", colors.faint, slot.nodeId and "Jewel in your tree" or slot.label or slot.slotName)
+	theme.text(cx, cy, fontSize.body, "UI", colors.faint, slot.nodeId and "Jewel in your tree" or slot.label or slot.slotName)
 	if not item then
-		theme.text(cx, cy + 20, 22, "UI BOLD", colors.faint, "Empty")
+		theme.text(cx, cy + 20, fontSize.title, "UI BOLD", colors.faint, "Empty")
 		local reason = twoHandedReason(itemsTab, slot)
 		if reason then
-			theme.text(cx, cy + 50, 14, "UI", colors.muted, reason .. ", so nothing goes here.")
+			theme.text(cx, cy + 50, fontSize.body, "UI", colors.muted, reason .. ", so nothing goes here.")
 			cy = cy + 24
 		end
 		return drawSwaps(itemsTab, slot, cx, cy + 64, inner)
 	end
-	theme.text(cx, cy + 18, 24, "UI DISPLAY", RARITY_COLORS[item.rarity] or colors.text, itemName(item))
+	theme.text(cx, cy + 20, fontSize.title, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item):upper())
 	local info = (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or "") .. ((item.quality or 0) > 0 and ("  ·  quality " .. item.quality .. "%") or "")
-	theme.text(cx, cy + 50, 13, "UI", colors.muted, info)
+	theme.text(cx, cy + 50, fontSize.body, "UI", colors.muted, info)
 	cy = drawProperties(build, item, cx, cy + 78, inner) + 6
 	local lines = impactOf(build, slot.slotName)
 	if #lines > 0 then
-		theme.box(cx - 4, cy - 6, inner + 8, 34 + #lines * 22, colors.panel, colors.line, 10)
-		theme.text(cx + 8, cy + 2, 14, "UI BOLD", colors.text, "Without it")
+		theme.box(cx - 4, cy - 6, inner + 8, 34 + #lines * 22, colors.panel, colors.line, theme.radius.card)
+		theme.text(cx + 8, cy + 2, fontSize.body, "UI BOLD", colors.text, "Without it")
 		cy = cy + 28
 		for _, line in ipairs(lines) do
-			theme.text(cx + 8, cy, 14, "UI", colors.muted, line.label)
-			theme.text(cx + inner - 8, cy, 14, "UI BOLD", line.bad and colors.bad or colors.good, line.text, "RIGHT_X")
+			theme.text(cx + 8, cy, fontSize.body, "UI", colors.muted, line.label)
+			theme.text(cx + inner - 8, cy, fontSize.body, "UI BOLD", line.bad and colors.bad or colors.good, line.text, "RIGHT_X")
 			cy = cy + 22
 		end
 		cy = cy + 20
@@ -1304,7 +1302,7 @@ local function drawDetailContent(build, width)
 end
 
 local function drawDetail(build, x, y, width, height)
-	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x, y, 1, height, colors.line)
 	SetViewport(x, y, width, height)
 	drawingIn(x, y, { x = x, y = y, w = width, h = height })
@@ -1319,22 +1317,22 @@ end
 -- Frame ------------------------------------------------------------------------------------
 
 local function drawBackBar(viewport)
-	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
+	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, colors.chrome)
 	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
 	local x = viewport.x + PAD
 	toolbarButton(x, viewport.y + 6, "< Back to equipped items", false, function() state.classic = false end)
-	theme.text(x + 220, viewport.y + 14, 13, "UI", colors.muted, "PoB's full item tools: paste or edit an item, browse uniques and rares, craft.")
+	theme.text(x + 220, viewport.y + 14, fontSize.body, "UI", colors.muted, "PoB's full item tools: paste or edit an item, browse uniques and rares, craft.")
 end
 
 local function drawEditorBar(build, viewport)
-	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
+	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, colors.chrome)
 	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
 	local x = viewport.x + PAD
 	local w = toolbarButton(x, viewport.y + 6, "< Back to equipped items", false, function()
 		build.itemsTab:SetDisplayItem(nil)
 		state.editor = false
 	end)
-	theme.text(x + w + 16, viewport.y + 14, 13, "UI", colors.muted, "Ctrl+V pastes over it, Edit... changes its text. Add to build (or Save) keeps it; then equip it from its slot.")
+	theme.text(x + w + 16, viewport.y + 14, fontSize.body, "UI", colors.muted, "Ctrl+V pastes over it, Edit... changes its text. Add to build (or Save) keeps it; then equip it from its slot.")
 end
 
 local function countItems(itemsTab)
@@ -1439,14 +1437,14 @@ end
 
 -- Middle column content, centred on cx.
 local function drawLineList(title, lines, color, cx, y, width)
-	theme.text(cx, y, 15, "UI BOLD", colors.text, title, "CENTER_X")
+	theme.text(cx, y, fontSize.heading, "UI BOLD", colors.text, title, "CENTER_X")
 	y = y + 24
 	if #lines == 0 then
-		theme.text(cx, y, 13, "UI", colors.faint, "nothing", "CENTER_X")
+		theme.text(cx, y, fontSize.body, "UI", colors.faint, "nothing", "CENTER_X")
 		return y + 26
 	end
 	for _, line in ipairs(lines) do
-		y = y + ui.wrapped(cx, y, 13, "UI", color, line, width, 17, "CENTER_X") + 4
+		y = y + ui.wrapped(cx, y, fontSize.body, "UI", color, line, width, 17, "CENTER_X") + 4
 	end
 	return y + 14
 end
@@ -1454,17 +1452,17 @@ end
 -- Each allocated passive the swap changes: its tree name, what it is now, what it becomes;
 -- centred on cx.
 local function drawPassiveChanges(passives, cx, y, width)
-	theme.text(cx, y, 15, "UI BOLD", colors.text, string.format("Your passives that change (%d)", #passives), "CENTER_X")
+	theme.text(cx, y, fontSize.heading, "UI BOLD", colors.text, string.format("Your passives that change (%d)", #passives), "CENTER_X")
 	y = y + 26
 	if #passives == 0 then
-		return y + ui.wrapped(cx, y, 13, "UI", colors.faint, "None of your allocated passives changes.", width, 17, "CENTER_X")
+		return y + ui.wrapped(cx, y, fontSize.body, "UI", colors.faint, "None of your allocated passives changes.", width, 17, "CENTER_X")
 	end
 	local function block(label, node, color, by)
 		local text = label .. ": " .. node.name .. (#node.stats > 0 and (": " .. table.concat(node.stats, " / ")) or "")
-		return by + ui.wrapped(cx, by, 13, "UI", color, text, width, 17, "CENTER_X")
+		return by + ui.wrapped(cx, by, fontSize.body, "UI", color, text, width, 17, "CENTER_X")
 	end
 	for _, passive in ipairs(passives) do
-		theme.text(cx, y, 14, "UI BOLD", colors.text, (passive.kind == "Keystone" and "Keystone: " or "") .. passive.original, "CENTER_X")
+		theme.text(cx, y, fontSize.body, "UI BOLD", colors.text, (passive.kind == "Keystone" and "Keystone: " or "") .. passive.original, "CENTER_X")
 		y = y + 20
 		y = block("Now", passive.now, colors.bad, y)
 		y = block("Instead", passive.instead, colors.good, y) + 14
@@ -1484,14 +1482,14 @@ local function drawCompare(build, screenW, screenH)
 	compareClicks:reset()
 	SetViewport()
 	SetDrawLayer(60, 0)
-	theme.fill("05070F", 0.85)
+	theme.fill(colors.scrim, 0.85)
 	DrawImage(nil, 0, 0, screenW, screenH)
 	local x, y, w, h = 24, 24, screenW - 48, screenH - 48
 	SetDrawLayer(60, 1)
-	theme.box(x, y, w, h, colors.panel, "3D4B7A", 14)
+	theme.box(x, y, w, h, colors.panel, colors.control, theme.radius.dialog)
 	SetDrawLayer(60, 2)
 	local current = itemsTab.items[slot.selItemId]
-	theme.text(x + 24, y + 16, 20, "UI BOLD", colors.text, "Compare in " .. slotLabel(build, slot))
+	theme.text(x + 24, y + 16, fontSize.title, "UI BOLD", colors.text, "Compare in " .. slotLabel(build, slot))
 	-- Buttons, right to left.
 	local bx = x + w - 24
 	for _, button in ipairs({
@@ -1514,14 +1512,14 @@ local function drawCompare(build, screenW, screenH)
 	-- What the swap does to the build.
 	local cx, cy = x + 24, y + 58
 	if #cmp.parts == 0 then
-		theme.text(cx, cy, 14, "UI", colors.muted, "No change to your main numbers.")
+		theme.text(cx, cy, fontSize.body, "UI", colors.muted, "No change to your main numbers.")
 	end
 	for _, part in ipairs(cmp.parts) do
-		local partW = theme.width(14, "UI BOLD", part.label) + 16
+		local partW = theme.width(fontSize.body, "UI BOLD", part.label) + 16
 		if cx + partW > x + w - 24 then
 			cx, cy = x + 24, cy + 20
 		end
-		theme.text(cx, cy, 14, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+		theme.text(cx, cy, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 		cx = cx + partW
 	end
 	local top = cy + 34
@@ -1531,9 +1529,9 @@ local function drawCompare(build, screenW, screenH)
 	local colW = math.floor((w - 48 - gap * 2) / 3)
 	compareTooltips(build, cmp, colW)
 	local leftX, midX, rightX = x + 24, x + 24 + colW + gap, x + 24 + (colW + gap) * 2
-	theme.text(leftX + colW / 2, top, 13, "UI", colors.faint, "Now in the slot", "CENTER_X")
-	theme.text(midX + colW / 2, top, 13, "UI", colors.faint, "Between the two", "CENTER_X")
-	theme.text(rightX + colW / 2, top, 13, "UI", colors.faint, "Instead", "CENTER_X")
+	theme.text(leftX + colW / 2, top, fontSize.body, "UI", colors.faint, "Now in the slot", "CENTER_X")
+	theme.text(midX + colW / 2, top, fontSize.body, "UI", colors.faint, "Between the two", "CENTER_X")
+	theme.text(rightX + colW / 2, top, fontSize.body, "UI", colors.faint, "Instead", "CENTER_X")
 	top = top + 22
 	local area = { x = x + 1, y = top, w = w - 2, h = y + h - 16 - top }
 	cmp.area = area
@@ -1558,7 +1556,7 @@ local function drawCompare(build, screenW, screenH)
 		leftW, leftH = cmp.currentTip:GetSize()
 		cmp.currentTip:Draw(leftX + ox + math.max(0, (colW - leftW) / 2), oy, nil, nil, tall)
 	else
-		theme.text(leftX + ox + colW / 2, oy, 14, "UI", colors.muted, "The slot is empty.", "CENTER_X")
+		theme.text(leftX + ox + colW / 2, oy, fontSize.body, "UI", colors.muted, "The slot is empty.", "CENTER_X")
 	end
 	cmp.otherTip:Draw(rightX + ox + math.max(0, (colW - rightW) / 2), oy, nil, nil, tall)
 	SetViewport()
@@ -1574,20 +1572,20 @@ local function drawRuneTooltip(build)
 	local lines = hover.name and runes.lines(build, hover.item, hover.name) or { "An empty socket: pick a rune in the item's details." }
 	local height = 52
 	for _, line in ipairs(lines) do
-		height = height + ui.wrappedHeight(13, "UI", line, width - 24, 17)
+		height = height + ui.wrappedHeight(fontSize.body, "UI", line, width - 24, 17)
 	end
 	local x = math.min(hover.x + hover.size + 8, main.screenW - width - 8)
 	local y = math.min(hover.y, main.screenH - height - 8)
 	SetDrawLayer(5, 100)
-	theme.box(x, y, width, height, colors.panel, colors.accent, 8)
+	theme.box(x, y, width, height, colors.panel, colors.accent, theme.radius.tile)
 	local image = hover.name and art.rune(hover.name)
 	if image then
 		art.draw(image, x + 10, y + 10, 28, 28)
 	end
-	theme.text(x + 46, y + 16, 15, "UI BOLD", colors.text, hover.name or "Empty socket")
+	theme.text(x + 46, y + 16, fontSize.heading, "UI BOLD", colors.text, hover.name or "Empty socket")
 	local ly = y + 46
 	for _, line in ipairs(lines) do
-		ly = ly + ui.wrapped(x + 12, ly, 13, "UI", colors.muted, line, width - 24, 17)
+		ly = ly + ui.wrapped(x + 12, ly, fontSize.body, "UI", colors.muted, line, width - 24, 17)
 	end
 	SetDrawLayer(1, 1)
 end

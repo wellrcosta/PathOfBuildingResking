@@ -5,16 +5,17 @@
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local compare = { }
 
 local configOptions
 
-local RARITY_COLORS = { RARE = "FFE04D", UNIQUE = "F0A868", RELIC = "7FE0A8", MAGIC = "9DAEFF", NORMAL = colors.text }
+local RARITY_COLORS = { RARE = colors.rarityRare, UNIQUE = colors.rarityUnique, RELIC = colors.rarityRelic, MAGIC = colors.rarityMagic, NORMAL = colors.text }
 local STATUS = {
-	same = { label = "Same", fill = "123326", text = "5EE6B0" },
-	different = { label = "Different", fill = "3A2C0E", text = "FFD066" },
-	missing = { label = "You have none", fill = "3A1A1E", text = "FF8A80" },
+	same = { label = "Same", fill = colors.goodFill, text = colors.good },
+	different = { label = "Different", fill = colors.accentFill, text = colors.accentText },
+	missing = { label = "You have none", fill = colors.badFill, text = colors.bad },
 	extra = { label = "Guide has none", fill = colors.tile, text = colors.faint },
 }
 
@@ -282,52 +283,51 @@ end
 
 local function badge(x, y, status)
 	local style = STATUS[status]
-	local w = theme.width(12, "UI BOLD", style.label) + 16
+	local w = theme.width(fontSize.small, "UI BOLD", style.label) + 16
 	theme.rect(x, y, w, 22, style.fill, 6)
-	theme.text(x + 8, y + 4, 12, "UI BOLD", style.text, style.label)
+	theme.text(x + 8, y + 4, fontSize.small, "UI BOLD", style.text, style.label)
 	return w
 end
 
 local function itemBox(ctx, x, y, w, h, item, emptyText, slotName, onRightClick)
-	theme.box(x, y, w, h, colors.panel, colors.line, 8)
+	theme.box(x, y, w, h, colors.panel, colors.line, theme.radius.card)
 	if not item then
-		theme.text(x + 12, y + h / 2 - 8, 14, "UI", colors.faint, emptyText)
+		theme.text(x + 12, y + h / 2 - 8, fontSize.body, "UI", colors.faint, emptyText)
 		return
 	end
 	local name, base = itemName(item), item.baseName or ""
-	theme.text(x + 12, y + 9, ui.shrink(14, "UI BOLD", name, w - 24), "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, name)
-	theme.text(x + 12, y + 30, ui.shrink(12, "UI", base, w - 24, 9), "UI", colors.muted, base)
+	theme.text(x + 12, y + 9, ui.shrink(fontSize.body, "UI BOLD", name, w - 24), "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, name)
+	theme.text(x + 12, y + 30, ui.shrink(fontSize.small, "UI", base, w - 24, 9), "UI", colors.muted, base)
 	table.insert(ctx.buttons, { x = x, y = y, w = w, h = h, tooltipItem = item, slotName = slotName, onRightClick = onRightClick })
 end
 
 -- A small button, for actions repeated on every row.
 local function smallButton(ctx, x, y, label, primary, onClick)
-	local w = theme.width(13, "UI", label) + 20
-	theme.box(x, y, w, 26, primary and "3A2C0E" or colors.tile, primary and colors.accent or "3D4B7A", 6)
-	theme.text(x + 10, y + 5, 13, "UI", primary and colors.accentText or colors.text, label)
-	table.insert(ctx.buttons, { x = x, y = y, w = w, h = 26, onClick = onClick })
+	local w, h = ui.buttonWidth(label), theme.metrics.buttonCompact
+	ui.drawButton(x, y, w, h, label, { primary = primary })
+	table.insert(ctx.buttons, { x = x, y = y, w = w, h = h, onClick = onClick })
 	return w
 end
 
 function compare.drawItems(ctx, rows, x, y, width)
-	theme.text(x, y, 13, "UI", colors.muted, "Hover an item for PoB's tooltip; right-click the guide's to find it on trade. The change is measured with the guide's item in your build.")
+	theme.text(x, y, fontSize.body, "UI", colors.muted, "Hover an item for PoB's tooltip; right-click the guide's to find it on trade. The change is measured with the guide's item in your build.")
 	y = y + 28
 	local labelW, actionW = 120, 250
 	local boxW = (width - labelW - actionW - 40) / 2
-	theme.text(x + labelW, y, 13, "UI BOLD", colors.faint, "Yours")
-	theme.text(x + labelW + boxW + 20, y, 13, "UI BOLD", colors.faint, "The guide's")
+	theme.text(x + labelW, y, fontSize.body, "UI BOLD", colors.faint, "Yours")
+	theme.text(x + labelW + boxW + 20, y, fontSize.body, "UI BOLD", colors.faint, "The guide's")
 	y = y + 22
 	for _, row in ipairs(rows) do
 		local h = 52
 		local trade = row.theirs and function() ctx.onAction({ action = "tradeGuideItem", slotName = row.slotName, item = row.theirs }) end
-		theme.text(x, y + 6, 14, "UI BOLD", colors.text, row.label)
+		theme.text(x, y + 6, fontSize.body, "UI BOLD", colors.text, row.label)
 		badge(x, y + 26, row.status)
 		itemBox(ctx, x + labelW, y, boxW, h, row.mine, "Nothing equipped", row.slotName)
 		itemBox(ctx, x + labelW + boxW + 20, y, boxW, h, row.theirs, "Nothing", row.slotName, trade)
 		local ax = x + width - actionW + 16
 		local text, color = gainText(row.gain, ctx.focus)
 		if text then
-			theme.text(ax, y + 2, 13, "UI BOLD", color, text)
+			theme.text(ax, y + 2, fontSize.body, "UI BOLD", color, text)
 		end
 		if row.theirs and row.status ~= "same" then
 			ax = ax + smallButton(ctx, ax, y + 22, "Find on trade", true, trade) + 6
@@ -341,17 +341,17 @@ function compare.drawItems(ctx, rows, x, y, width)
 end
 
 local function nodeList(ctx, x, y, width, title, entries, color)
-	theme.text(x, y, 15, "UI BOLD", colors.text, title)
+	theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, title)
 	y = y + 26
 	if #entries == 0 then
-		theme.text(x, y, 14, "UI", colors.faint, "None")
+		theme.text(x, y, fontSize.body, "UI", colors.faint, "None")
 		return y + 24
 	end
 	for _, entry in ipairs(entries) do
 		theme.rect(x, y + 5, 8, 8, color, 4)
-		local nameH = ui.wrapped(x + 16, y, 14, "UI", colors.text, entry.name, width - 190, 20)
+		local nameH = ui.wrapped(x + 16, y, fontSize.body, "UI", colors.text, entry.name, width - 190, 20)
 		if entry.text then
-			theme.text(x + width, y, 13, "UI BOLD", entry.textColor, entry.text, "RIGHT_X")
+			theme.text(x + width, y, fontSize.body, "UI BOLD", entry.textColor, entry.text, "RIGHT_X")
 		end
 		y = y + nameH + 4
 	end
@@ -360,15 +360,15 @@ end
 
 function compare.drawTree(ctx, tree, x, y, width)
 	if not tree then
-		theme.text(x, y, 15, "UI", colors.muted, "Your passive tree matches the guide's.")
+		theme.text(x, y, fontSize.body, "UI", colors.muted, "Your passive tree matches the guide's.")
 		return y + 30
 	end
 	if not tree.missing then
-		theme.text(x, y, 15, "UI BOLD", colors.text, tree.title)
-		theme.text(x, y + 26, 14, "UI", colors.muted, tree.detail)
+		theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, tree.title)
+		theme.text(x, y + 26, fontSize.body, "UI", colors.muted, tree.detail)
 		return y + 60
 	end
-	theme.text(x, y, 15, "UI", colors.muted, string.format("The guide has %d points you don't, you have %d it doesn't.", tree.added, tree.removed))
+	theme.text(x, y, fontSize.body, "UI", colors.muted, string.format("The guide has %d points you don't, you have %d it doesn't.", tree.added, tree.removed))
 	local label = "Show the differences on the tree"
 	ctx.button(x + width - ctx.buttonWidth(label), y - 8, label, true, function() ctx.onAction(tree) end)
 	y = y + 40
@@ -389,16 +389,16 @@ end
 
 local function gemChip(ctx, x, y, gem)
 	local text = gem.name .. (gem.level and ("  " .. gem.level .. "/" .. (gem.quality or 0)) or "")
-	local w = theme.width(13, "UI", text) + 20
-	local border = gem.have and "2F6F66" or "7A2E2A"
-	theme.box(x, y, w, 26, gem.have and "123326" or "3A1A1E", border, 6)
-	theme.text(x + 10, y + 5, 13, gem.support and "UI" or "UI BOLD", gem.have and colors.text or "FFB4AE", text)
+	local w = theme.width(fontSize.body, "UI", text) + 20
+	local border = gem.have and colors.goodBorder or colors.badBorder
+	theme.box(x, y, w, 26, gem.have and colors.goodFill or colors.badFill, border, 6)
+	theme.text(x + 10, y + 5, fontSize.body, gem.support and "UI" or "UI BOLD", gem.have and colors.text or colors.badText, text)
 	return w
 end
 
 local function drawChange(ctx, change, x, y, width)
 	theme.rect(x, y + 6, 6, 6, colors.accent, 3)
-	theme.text(x + 14, y, 14, "UI", colors.text, change.label)
+	theme.text(x + 14, y, fontSize.body, "UI", colors.text, change.label)
 	local text, color
 	if change.gain == nil then
 		text, color = "measuring...", colors.faint
@@ -407,23 +407,23 @@ local function drawChange(ctx, change, x, y, width)
 	else
 		text, color = gainText(change.gain, ctx.focus)
 	end
-	theme.text(x + 14 + theme.width(14, "UI", change.label) + 16, y, 14, "UI BOLD", color, text)
+	theme.text(x + 14 + theme.width(fontSize.body, "UI", change.label) + 16, y, fontSize.body, "UI BOLD", color, text)
 	local label = change.kind == "level" and "Set level" or "Add"
-	smallButton(ctx, x + width - theme.width(13, "UI", label) - 20, y - 4, label, true, function() ctx.onAction({ action = "applySkillChange", change = change }) end)
+	smallButton(ctx, x + width - theme.width(fontSize.body, "UI", label) - 20, y - 4, label, true, function() ctx.onAction({ action = "applySkillChange", change = change }) end)
 	return y + 28
 end
 
 function compare.drawSkills(ctx, groups, extra, x, y, width)
-	theme.text(x, y, 13, "UI", colors.muted, "The guide's skill groups gem by gem: green you have, red you don't (level/quality). Below each, what bringing yours closer changes, measured on your build.")
+	theme.text(x, y, fontSize.body, "UI", colors.muted, "The guide's skill groups gem by gem: green you have, red you don't (level/quality). Below each, what bringing yours closer changes, measured on your build.")
 	y = y + 30
 	for _, group in ipairs(groups) do
-		local titleH = ui.wrapped(x, y, 15, "UI BOLD", group.matched and colors.text or "FFB4AE", group.title ~= "" and group.title or "Supports only", width - 260, 20)
+		local titleH = ui.wrapped(x, y, fontSize.heading, "UI BOLD", group.matched and colors.text or colors.badText, group.title ~= "" and group.title or "Supports only", width - 260, 20)
 		local where = group.slot and (" · " .. group.slot) or ""
-		theme.text(x + width, y + 1, 13, "UI", colors.faint, (group.matched and "you have this skill" or "you don't use this skill") .. where, "RIGHT_X")
+		theme.text(x + width, y + 1, fontSize.body, "UI", colors.faint, (group.matched and "you have this skill" or "you don't use this skill") .. where, "RIGHT_X")
 		y = y + titleH + 4
 		local cx = x
 		for _, gem in ipairs(group.gems) do
-			local w = theme.width(13, "UI", gem.name .. "  00/00") + 20
+			local w = theme.width(fontSize.body, "UI", gem.name .. "  00/00") + 20
 			if cx + w > x + width then
 				cx, y = x, y + 32
 			end
@@ -436,10 +436,10 @@ function compare.drawSkills(ctx, groups, extra, x, y, width)
 		y = y + 12
 	end
 	if #extra > 0 then
-		theme.text(x, y, 15, "UI BOLD", colors.text, "Your skills the guide doesn't use")
+		theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, "Your skills the guide doesn't use")
 		y = y + 24
 		for _, title in ipairs(extra) do
-			theme.text(x, y, 14, "UI", colors.muted, title)
+			theme.text(x, y, fontSize.body, "UI", colors.muted, title)
 			y = y + 22
 		end
 	end
@@ -450,31 +450,31 @@ function compare.drawSettings(ctx, rows, assumptionRow, x, y, width)
 	if assumptionRow then
 		-- Its own line above the table: the buffs and conditions the guide counts.
 		local label = assumptionRow.actionLabel
-		local titleH = ui.wrapped(x, y + 9, 14, "UI", colors.muted, assumptionRow.title, width - ctx.buttonWidth(label) - 20, 18)
+		local titleH = ui.wrapped(x, y + 9, fontSize.body, "UI", colors.muted, assumptionRow.title, width - ctx.buttonWidth(label) - 20, 18)
 		ctx.button(x + width - ctx.buttonWidth(label), y, label, true, function() ctx.onAction(assumptionRow) end)
 		y = y + math.max(52, titleH + 30)
 	end
 	if #rows == 0 then
-		theme.text(x, y, 15, "UI", colors.muted, "Your settings match the guide's.")
+		theme.text(x, y, fontSize.body, "UI", colors.muted, "Your settings match the guide's.")
 		return y + 30
 	end
 	local colW = 200
 	local labelW = width - colW * 2
-	theme.text(x, y, 13, "UI BOLD", colors.faint, "Setting")
-	theme.text(x + labelW, y, 13, "UI BOLD", colors.faint, "Yours")
-	theme.text(x + labelW + colW, y, 13, "UI BOLD", colors.faint, "The guide's")
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.faint, "Setting")
+	theme.text(x + labelW, y, fontSize.body, "UI BOLD", colors.faint, "Yours")
+	theme.text(x + labelW + colW, y, fontSize.body, "UI BOLD", colors.faint, "The guide's")
 	y = y + 26
 	for index, row in ipairs(rows) do
 		-- Rows grow with the longest of their three cells; nothing is cut.
-		local rowH = math.max(ui.wrappedHeight(14, "UI", row.label, labelW - 16, 18),
-			ui.wrappedHeight(14, "UI", row.mine, colW - 16, 18),
-			ui.wrappedHeight(14, "UI BOLD", row.theirs, colW - 16, 18)) + 8
+		local rowH = math.max(ui.wrappedHeight(fontSize.body, "UI", row.label, labelW - 16, 18),
+			ui.wrappedHeight(fontSize.body, "UI", row.mine, colW - 16, 18),
+			ui.wrappedHeight(fontSize.body, "UI BOLD", row.theirs, colW - 16, 18)) + 8
 		if index % 2 == 0 then
 			theme.rect(x - 8, y - 4, width + 16, rowH, colors.panel, 4)
 		end
-		ui.wrapped(x, y, 14, "UI", colors.text, row.label, labelW - 16, 18)
-		ui.wrapped(x + labelW, y, 14, "UI", colors.muted, row.mine, colW - 16, 18)
-		ui.wrapped(x + labelW + colW, y, 14, "UI BOLD", colors.accentText, row.theirs, colW - 16, 18)
+		ui.wrapped(x, y, fontSize.body, "UI", colors.text, row.label, labelW - 16, 18)
+		ui.wrapped(x + labelW, y, fontSize.body, "UI", colors.muted, row.mine, colW - 16, 18)
+		ui.wrapped(x + labelW + colW, y, fontSize.body, "UI BOLD", colors.accentText, row.theirs, colW - 16, 18)
 		y = y + rowH
 	end
 	return y

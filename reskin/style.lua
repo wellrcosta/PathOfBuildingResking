@@ -1,23 +1,30 @@
 -- App-wide restyle of PoB's own UI, without touching its layout code:
 -- - solid fills drawn in PoB's UI grays (backgrounds, borders, hover) map onto the reskin's
---   navy palette. Image tints and text colors are left alone, so tree art, item art and
---   PoB's color-coded text look exactly as before.
+--   graphite palette (palette.lua). Image tints and text colors are left alone, so tree art,
+--   item art and PoB's color-coded text look exactly as before.
 -- - PoB's "VAR" / "VAR BOLD" text uses the reskin's TrueType UI font. It is about 12%
 --   narrower at the same line height, so nothing that PoB sized for "VAR" overflows.
 
 local style = { }
 
+local palette = require("reskin.palette")
+
+-- Red, green, blue (0..255) of a palette color.
+local function rgb(hex)
+	return tonumber(hex:sub(1, 2), 16), tonumber(hex:sub(3, 4), 16), tonumber(hex:sub(5, 6), 16)
+end
+
 -- Gray level (0..1) -> palette color, linearly interpolated. Grays above the last stop
 -- (light text-like fills, white) are not remapped.
 local GRAY_STOPS = {
-	{ 0.00, 0x10, 0x16, 0x2E },
-	{ 0.05, 0x11, 0x18, 0x33 },
-	{ 0.10, 0x15, 0x1D, 0x3A },
-	{ 0.20, 0x1C, 0x26, 0x47 },
-	{ 0.33, 0x2B, 0x37, 0x60 },
-	{ 0.50, 0x4A, 0x57, 0x84 },
-	{ 0.66, 0x7A, 0x86, 0xAE },
-	{ 0.75, 0x9A, 0xA4, 0xC6 },
+	{ 0.00, rgb(palette.ground) },
+	{ 0.05, rgb(palette.chrome) },
+	{ 0.10, rgb(palette.panel) },
+	{ 0.20, rgb(palette.tile) },
+	{ 0.33, rgb(palette.divider) },
+	{ 0.50, rgb(palette.controlHover) },
+	{ 0.66, rgb(palette.faint) },
+	{ 0.75, rgb(palette.muted) },
 }
 local MAX_GRAY = GRAY_STOPS[#GRAY_STOPS][1] + 0.001
 
@@ -35,7 +42,11 @@ end
 
 -- Exposed for tests: the fill color a PoB gray turns into, or nil when it stays as is.
 -- PoB draws its layout dividers (top bar edge, sidebar edge, tree bottom bar) in 0.85 gray.
-local DIVIDER_GRAY, DIVIDER = 0.85, { 0x3D / 255, 0x4B / 255, 0x7A / 255 }
+local DIVIDER_GRAY = 0.85
+local DIVIDER = { rgb(palette.divider) }
+for index = 1, 3 do
+	DIVIDER[index] = DIVIDER[index] / 255
+end
 
 function style.mapGray(r, g, b)
 	if type(r) ~= "number" or r ~= g or r ~= b then
@@ -50,7 +61,7 @@ function style.mapGray(r, g, b)
 	return paletteFor(r)
 end
 
-function style.apply(clearColor)
+function style.apply()
 	local rawSetDrawColor, rawDrawImage, rawDrawImageQuad = SetDrawColor, DrawImage, DrawImageQuad
 	local rawDrawString, rawDrawStringWidth, rawDrawStringCursorIndex = DrawString, DrawStringWidth, DrawStringCursorIndex
 
@@ -117,9 +128,8 @@ function style.apply(clearColor)
 		end
 	end
 
-	if clearColor then
-		SetClearColor(clearColor[1], clearColor[2], clearColor[3])
-	end
+	local r, g, b = rgb(palette.ground)
+	SetClearColor(r / 255, g / 255, b / 255)
 end
 
 return style

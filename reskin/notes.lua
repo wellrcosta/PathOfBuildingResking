@@ -11,11 +11,12 @@ local popover = require("reskin.popover")
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local notes = { }
 
-local SIZE = 16
-local LINE_HEIGHT = 24
+local SIZE = fontSize.body
+local LINE_HEIGHT = 20
 local PARAGRAPH_GAP = 14
 local SCROLL_STEP = 72
 local COPIED_MS = 1500
@@ -98,11 +99,11 @@ local function wrapParagraph(paragraph, maxWidth)
 	return lines
 end
 
-local GEM_COLOUR = "3CC8B4"
-local UNIQUE_COLOUR = "E0904A"
-local PASSIVE_COLOUR = "B4A0FF"
-local BASE_COLOUR = "D8D8B0"
-local RUNE_COLOUR = "9CC8E6"
+local GEM_COLOUR = colors.noteGem
+local UNIQUE_COLOUR = colors.noteUnique
+local PASSIVE_COLOUR = colors.notePassive
+local BASE_COLOUR = colors.noteBase
+local RUNE_COLOUR = colors.noteRune
 local MIN_NAME_LENGTH = 4
 local PASSIVE_TYPES = { Keystone = true, Notable = true }
 
@@ -345,8 +346,8 @@ local function drawLinks(row, x, y)
 		local lx = x + theme.width(SIZE, "UI", row.plain:sub(1, link.start - 1))
 		local lw = theme.width(SIZE, "UI", link.url)
 		local hovered = clicks:hovered(lx, y - 2, lw, LINE_HEIGHT)
-		theme.text(lx, y, SIZE, "UI", hovered and colors.accentText or "7CC8FF", link.url)
-		theme.rect(lx, y + SIZE + 2, lw, 1, hovered and colors.accentText or "7CC8FF")
+		theme.text(lx, y, SIZE, "UI", hovered and colors.accentText or colors.link, link.url)
+		theme.rect(lx, y + SIZE + 2, lw, 1, hovered and colors.accentText or colors.link)
 		clicks:add({ x = lx, y = y - 2, w = lw, h = LINE_HEIGHT }, function() OpenURL(link.url) end)
 	end
 end
@@ -381,22 +382,21 @@ local function drawToolbar(build, x, y, width)
 		local pasteLabel = "Paste a guide"
 		ui.button(clicks, x + width - editW - 8 - ui.buttonWidth(pasteLabel), y, pasteLabel, false, function() pasteGuide(build) end)
 		if state.pasteStatus then
-			theme.text(textX, y + 8, 14, "UI", colors.accentText, state.pasteStatus)
+			theme.text(textX, y + 8, fontSize.body, "UI", colors.accentText, state.pasteStatus)
 			return
 		end
 	end
 	if not state.editing then
-		theme.text(textX, y + 8, 14, "UI", colors.muted, "Codes (regexes, build codes) have a Copy button. Links open in your browser.")
+		theme.text(textX, y + 8, fontSize.body, "UI", colors.muted, "Codes (regexes, build codes) have a Copy button. Links open in your browser.")
 	end
 end
 
 local function copyButton(block, x, y)
 	local copied = state.copiedBlock == block.copy and state.copiedAt and GetTime() - state.copiedAt < COPIED_MS
 	local label = copied and "Copied" or "Copy"
-	local bw = theme.width(13, "UI", label) + 20
-	theme.box(x - bw, y, bw, 26, copied and "123326" or "3A2C0E", copied and "2F6F66" or colors.accent, 6)
-	theme.text(x - bw + 10, y + 5, 13, "UI", copied and colors.good or colors.accentText, label)
-	clicks:add({ x = x - bw, y = y, w = bw, h = 26 }, function()
+	local bw, bh = ui.buttonWidth(label), theme.metrics.buttonCompact
+	ui.drawButton(x - bw, y, bw, bh, label, { primary = not copied })
+	clicks:add({ x = x - bw, y = y, w = bw, h = bh }, function()
 		Copy(block.copy)
 		state.copiedAt, state.copiedBlock = GetTime(), block.copy
 	end)
@@ -404,11 +404,11 @@ end
 
 -- A long code, shown on one line (cut) with its length and Copy always visible.
 local function drawCode(block, x, y, width)
-	theme.box(x - 12, y - 6, width + 24, 38, "0E1428", colors.line, 6)
+	theme.box(x - 12, y - 6, width + 24, 38, colors.well, colors.line, 6)
 	local note = string.format("  (%d characters)", #block.copy)
-	local text = ui.fit(14, "UI", block.copy, width - 120 - theme.width(13, "UI", note))
-	theme.text(x, y + 3, 14, "UI", colors.muted, text)
-	theme.text(x + theme.width(14, "UI", text), y + 4, 13, "UI", colors.faint, note)
+	local text = ui.fit(fontSize.body, "UI", block.copy, width - 120 - theme.width(fontSize.body, "UI", note))
+	theme.text(x, y + 3, fontSize.body, "UI", colors.muted, text)
+	theme.text(x + theme.width(fontSize.body, "UI", text), y + 4, fontSize.body, "UI", colors.faint, note)
 	copyButton(block, x + width, y)
 	return y + 38 + PARAGRAPH_GAP
 end
@@ -419,7 +419,7 @@ local function drawBlock(block, x, y, width, viewHeight)
 	end
 	if block.heading then
 		y = y + 8
-		theme.text(x, y, 19, "UI BOLD", colors.text, block.plain[1])
+		theme.text(x, y, fontSize.title, "UI BOLD", colors.text, block.plain[1])
 		return y + 34
 	end
 	if block.rowsWidth ~= width then
@@ -569,7 +569,7 @@ function notes.draw(build, area)
 	end
 	local top = area.y + 44
 	local rect = { x = area.x, y = top, w = area.width, h = area.y + area.height - top }
-	theme.box(rect.x, rect.y, rect.w, rect.h, colors.panel, colors.line, 10)
+	theme.box(rect.x, rect.y, rect.w, rect.h, colors.panel, colors.line, theme.radius.card)
 	local text = notesText(build)
 	if text:match("^%s*$") then
 		theme.text(rect.x + 24, rect.y + 24, SIZE, "UI", colors.faint, "No notes yet. Use Edit notes to write some.")

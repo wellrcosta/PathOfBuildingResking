@@ -2,9 +2,11 @@
 -- spacer lines. This adds a title above each group, named after what the group shows, so the
 -- list reads as sections. PoB still builds the list; only titles are inserted afterwards.
 
+local theme = require("reskin.theme")
+
 local sidebar = { }
 
-local TITLE_COLOR = "^xF7B733"
+local TITLE_COLOR = theme.esc("accent")
 
 -- First matching rule names the group; checked against the group's labels, in order.
 local GROUP_TITLES = {

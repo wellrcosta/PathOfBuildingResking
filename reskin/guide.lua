@@ -9,6 +9,7 @@ local assumptions = require("reskin.assumptions")
 local compare = require("reskin.guide_compare")
 local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local guide = { }
 
@@ -428,22 +429,16 @@ end
 -- Drawing -----------------------------------------------------------------------------------
 
 local CATEGORY_STYLE = {
-	Assumptions = { fill = "3A2C0E", text = "FFD066" },
-	Items = { fill = "2E1A3C", text = "E3A0FF" },
-	["Passive tree"] = { fill = "123326", text = "5EE6B0" },
-	Skills = { fill = "16304A", text = "7CC8FF" },
+	Assumptions = { fill = colors.accentFill, text = colors.accentText },
+	Items = { fill = colors.purpleFill, text = colors.purple },
+	["Passive tree"] = { fill = colors.goodFill, text = colors.good },
+	Skills = { fill = colors.infoFill, text = colors.link },
 }
 
 local function button(buttons, x, y, label, primary, onClick)
-	local w = theme.width(14, "UI", label) + 28
-	if primary then
-		theme.rect(x, y, w, 36, colors.accent, 8)
-		theme.text(x + 14, y + 10, 14, "UI BOLD", "231700", label)
-	else
-		theme.box(x, y, w, 36, colors.panel, "3D4B7A", 8)
-		theme.text(x + 14, y + 10, 14, "UI", colors.text, label)
-	end
-	table.insert(buttons, { x = x, y = y, w = w, h = 36, onClick = onClick })
+	local w, h = ui.buttonWidth(label), theme.metrics.button
+	ui.drawButton(x, y, w, h, label, { primary = primary })
+	table.insert(buttons, { x = x, y = y, w = w, h = h, onClick = onClick })
 	return w
 end
 
@@ -457,15 +452,15 @@ local function percentText(fraction)
 end
 
 local function summaryCard(x, y, w, label, mine, theirs, formatter)
-	theme.box(x, y, w, 128, colors.panel, colors.line, 12)
-	theme.text(x + 20, y + 18, 14, "UI", colors.muted, label)
-	theme.text(x + 20, y + 42, 34, "UI BOLD", colors.text, formatter(mine))
-	local mineW = theme.width(34, "UI BOLD", formatter(mine))
-	theme.text(x + 32 + mineW, y + 56, 15, "UI", colors.muted, "vs " .. formatter(theirs))
+	theme.box(x, y, w, 128, colors.panel, colors.line, theme.radius.card)
+	theme.text(x + 20, y + 18, fontSize.body, "UI", colors.muted, label)
+	theme.text(x + 20, y + 42, fontSize.stat, "UI BOLD", colors.text, formatter(mine))
+	local mineW = theme.width(fontSize.stat, "UI BOLD", formatter(mine))
+	theme.text(x + 32 + mineW, y + 56, fontSize.body, "UI", colors.muted, "vs " .. formatter(theirs))
 	if mine <= 0 and theirs <= 0 then
 		-- Minion, mercenary or support builds: PoB only calculates the main skill selected.
-		theme.text(x + 20, y + 90, 13, "UI", colors.muted, "Both main skills deal no damage.")
-		theme.text(x + 20, y + 106, 13, "UI", colors.faint, "Pick the skill that does (e.g. a minion) in Your build.")
+		theme.text(x + 20, y + 90, fontSize.body, "UI", colors.muted, "Both main skills deal no damage.")
+		theme.text(x + 20, y + 106, fontSize.body, "UI", colors.faint, "Pick the skill that does (e.g. a minion) in Your build.")
 		return
 	end
 	local fraction = theirs > 0 and math.min(1, mine / theirs) or 1
@@ -481,7 +476,7 @@ local function summaryCard(x, y, w, label, mine, theirs, formatter)
 	elseif percent then
 		note = string.format("%d%% of the guide", math.floor(percent + 0.5))
 	end
-	theme.text(x + 20, y + 104, 13, "UI BOLD", noteColor, note)
+	theme.text(x + 20, y + 104, fontSize.body, "UI BOLD", noteColor, note)
 end
 
 -- The viewport being drawn into, for hover checks in viewport coordinates.
@@ -492,16 +487,16 @@ local function drawRecent(state, x, y, w, buttons)
 	if #recent == 0 then
 		return y
 	end
-	theme.text(x, y, 16, "UI BOLD", colors.text, "Or compare with one of your saved builds")
+	theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, "Or compare with one of your saved builds")
 	y = y + 30
 	for _, build in ipairs(recent) do
 		local cursorX, cursorY = GetCursorPos()
 		cursorX, cursorY = cursorX - currentViewport.x, cursorY - currentViewport.y
 		local row = { x = x, y = y, w = w, h = 36 }
 		local hover = cursorX >= row.x and cursorX < row.x + row.w and cursorY >= row.y and cursorY < row.y + row.h
-		theme.box(x, y, w, 36, hover and "2B3760" or colors.panel, hover and "7C8CFF" or colors.line, 8)
-		theme.text(x + 16, y + 10, 15, "UI", colors.text, build.name)
-		theme.text(x + w - 16, y + 11, 13, "UI", colors.muted, "Use as guide", "RIGHT_X")
+		theme.box(x, y, w, 36, hover and colors.raised or colors.panel, hover and colors.controlHover or colors.line, theme.radius.tile)
+		theme.text(x + 16, y + 10, fontSize.body, "UI", colors.text, build.name)
+		theme.text(x + w - 16, y + 11, fontSize.body, "UI", colors.muted, "Use as guide", "RIGHT_X")
 		row.onClick = function() state.onPickRecent(build) end
 		table.insert(buttons, row)
 		y = y + 42
@@ -512,13 +507,13 @@ end
 local function drawEmpty(state, width, buttons)
 	local x, y, w = PAD, PAD, math.min(760, width - PAD * 2)
 	SetDrawLayer(nil, 1)
-	theme.box(x, y, w, 250, colors.panel, colors.line, 14)
+	theme.box(x, y, w, 250, colors.panel, colors.line, theme.radius.card)
 	SetDrawLayer(nil, 2)
-	theme.text(x + 28, y + 26, 24, "UI BOLD", colors.text, "Compare with a guide")
-	local lines = theme.wrap(15, "UI", "Copy a guide's build code or its pobb.in / poe.ninja link, then paste it here. You will see where the guide's damage and defense come from and what your build is missing, measured on your own build.", w - 56)
+	theme.text(x + 28, y + 26, fontSize.title, "UI BOLD", colors.text, "Compare with a guide")
+	local lines = theme.wrap(fontSize.body, "UI", "Copy a guide's build code or its pobb.in / poe.ninja link, then paste it here. You will see where the guide's damage and defense come from and what your build is missing, measured on your own build.", w - 56)
 	local cy = y + 68
 	for _, line in ipairs(lines) do
-		theme.text(x + 28, cy, 15, "UI", colors.muted, line)
+		theme.text(x + 28, cy, fontSize.body, "UI", colors.muted, line)
 		cy = cy + 22
 	end
 	cy = cy + 18
@@ -528,7 +523,7 @@ local function drawEmpty(state, width, buttons)
 		button(buttons, bx, cy, "Use the build from the Compare tab", false, state.onUseCompareTab)
 	end
 	if state.message then
-		theme.text(x + 28, cy + 52, 14, "UI", state.messageIsError and colors.bad or colors.muted, state.message)
+		theme.text(x + 28, cy + 52, fontSize.body, "UI", state.messageIsError and colors.bad or colors.muted, state.message)
 	end
 	return drawRecent(state, x, y + 280, w, buttons)
 end
@@ -538,13 +533,13 @@ local function drawSectionTabs(state, buttons, x, y, maxWidth)
 	local current = state.section or "gaps"
 	local cx = x
 	for _, section in ipairs(compare.SECTIONS) do
-		local w = theme.width(15, "UI BOLD", section.label) + 28
+		local w = theme.width(fontSize.heading, "UI BOLD", section.label) + 28
 		local active = section.id == current
 		if active then
-			theme.rect(cx, y, w, 38, "33406A", 8)
+			theme.rect(cx, y, w, 38, colors.raised, 8)
 			theme.rect(cx + 10, y + 34, w - 20, 3, colors.accent, 1)
 		end
-		theme.text(cx + 14, y + 10, 15, active and "UI BOLD" or "UI", active and colors.text or colors.muted, section.label)
+		theme.text(cx + 14, y + 10, fontSize.body, active and "UI BOLD" or "UI", active and colors.text or colors.muted, section.label)
 		table.insert(buttons, { x = cx, y = y, w = w, h = 38, onClick = function() state.section = section.id end })
 		cx = cx + w + 4
 	end
@@ -567,48 +562,48 @@ function guide.draw(state, viewport, scroll)
 		local top = PAD - (scroll or 0)
 		local inner = width - PAD * 2
 		SetDrawLayer(nil, 2)
-		theme.text(PAD, top, 24, "UI BOLD", colors.text, "You compared with the guide")
-		theme.text(PAD, top + 34, 14, "UI", colors.muted, (state.label or "Guide build") .. string.format(", level %d (you: %d)", analysis.guideLevel or 0, analysis.myLevel or 0))
-		local bw = theme.width(14, "UI", "Paste another guide") + 28
+		theme.text(PAD, top, fontSize.title, "UI BOLD", colors.text, "You compared with the guide")
+		theme.text(PAD, top + 34, fontSize.body, "UI", colors.muted, (state.label or "Guide build") .. string.format(", level %d (you: %d)", analysis.guideLevel or 0, analysis.myLevel or 0))
+		local bw = theme.width(fontSize.body, "UI", "Paste another guide") + 28
 		button(buttons, PAD + inner - bw, top + 4, "Paste another guide", false, state.onPaste)
 		if state.message then
-			theme.text(PAD + inner - bw - 16, top + 14, 14, "UI", state.messageIsError and colors.bad or colors.muted, state.message, "RIGHT_X")
+			theme.text(PAD + inner - bw - 16, top + 14, fontSize.body, "UI", state.messageIsError and colors.bad or colors.muted, state.message, "RIGHT_X")
 		end
 		local cy = top + 74
 		local cardW = (inner - 32) / 3
 		SetDrawLayer(nil, 1)
 		summaryCard(PAD, cy, cardW, "Damage per second", analysis.mine.damage, analysis.theirs.damage, theme.number)
 		summaryCard(PAD + cardW + 16, cy, cardW, "Damage you can absorb", analysis.mine.defense, analysis.theirs.defense, theme.number)
-		theme.box(PAD + (cardW + 16) * 2, cy, cardW, 128, colors.panel, colors.line, 12)
+		theme.box(PAD + (cardW + 16) * 2, cy, cardW, 128, colors.panel, colors.line, theme.radius.card)
 		SetDrawLayer(nil, 2)
 		local rx = PAD + (cardW + 16) * 2
-		theme.text(rx + 20, cy + 18, 14, "UI", colors.muted, "Resistances")
-		theme.text(rx + 20, cy + 42, 34, "UI BOLD", colors.text, analysis.resists.mine and "Capped" or "Not capped")
+		theme.text(rx + 20, cy + 18, fontSize.body, "UI", colors.muted, "Resistances")
+		theme.text(rx + 20, cy + 42, fontSize.stat, "UI BOLD", colors.text, analysis.resists.mine and "Capped" or "Not capped")
 		local resists = analysis.resists
-		theme.text(rx + 20, cy + 82, 13, "UI", resists.myChaos < resists.theirChaos and colors.bad or colors.muted,
+		theme.text(rx + 20, cy + 82, fontSize.body, "UI", resists.myChaos < resists.theirChaos and colors.bad or colors.muted,
 			string.format("Chaos: yours %s, the guide's %s", chaosText(resists.myChaos), chaosText(resists.theirChaos)))
 		local same = analysis.resists.mine == analysis.resists.theirs
-		theme.text(rx + 20, cy + 104, 13, "UI BOLD", analysis.resists.mine and colors.good or colors.bad, analysis.resists.mine and (same and "same as the guide" or "better than the guide") or "fix these first")
+		theme.text(rx + 20, cy + 104, fontSize.body, "UI BOLD", analysis.resists.mine and colors.good or colors.bad, analysis.resists.mine and (same and "same as the guide" or "better than the guide") or "fix these first")
 		cy = cy + 152
 
 		local noDamage = analysis.mine.damage <= 0 and analysis.theirs.damage <= 0
 		local focus = state.focus or (noDamage and "defense" or "damage")
 		cy = drawSectionTabs(state, buttons, PAD, cy, inner - 216)
 		local tx = PAD + inner - 200
-		theme.box(tx, cy, 200, 38, colors.panel, colors.line, 10)
+		theme.box(tx, cy, 200, 38, colors.panel, colors.line, theme.radius.card)
 		for index, option in ipairs({ { "damage", "Damage" }, { "defense", "Defense" } }) do
 			local ox = tx + 4 + (index - 1) * 96
 			if focus == option[1] then
-				theme.rect(ox, cy + 4, 96, 30, "33406A", 7)
+				theme.rect(ox, cy + 4, 96, 30, colors.raised, 7)
 			end
-			theme.text(ox + 48, cy + 11, 14, focus == option[1] and "UI BOLD" or "UI", focus == option[1] and colors.text or colors.muted, option[2], "CENTER_X")
+			theme.text(ox + 48, cy + 11, fontSize.body, focus == option[1] and "UI BOLD" or "UI", focus == option[1] and colors.text or colors.muted, option[2], "CENTER_X")
 			table.insert(buttons, { x = ox, y = cy + 4, w = 96, h = 30, onClick = function() state.focus = option[1] end })
 		end
 		cy = cy + 48
 		local section = state.section or "gaps"
 		local ctx = {
 			buttons = buttons, focus = focus, fit = ui.fit, onAction = state.onAction,
-			buttonWidth = function(label) return theme.width(14, "UI BOLD", label) + 28 end,
+			buttonWidth = function(label) return theme.width(fontSize.body, "UI BOLD", label) + 28 end,
 			button = function(x, y, label, primary, onClick) return button(buttons, x, y, label, primary, onClick) end,
 		}
 		SetDrawLayer(nil, 2)
@@ -621,12 +616,12 @@ function guide.draw(state, viewport, scroll)
 		elseif section == "settings" then
 			cy = compare.drawSettings(ctx, analysis.settings, analysis.assumptionRow, PAD, cy, inner)
 		else
-			theme.text(PAD, cy, 14, "UI", colors.muted, "Each line was measured by changing only that one thing on your build. Biggest first.")
+			theme.text(PAD, cy, fontSize.body, "UI", colors.muted, "Each line was measured by changing only that one thing on your build. Biggest first.")
 			cy = cy + 30
 
 			local rows = guide.sortedRows(analysis, focus)
 			if #rows == 0 then
-				theme.text(PAD, cy, 15, "UI", colors.muted, "No measurable differences: your build matches the guide.")
+				theme.text(PAD, cy, fontSize.body, "UI", colors.muted, "No measurable differences: your build matches the guide.")
 				cy = cy + 30
 			end
 			local tagW, impactW, actionW = 120, 190, 180
@@ -638,20 +633,20 @@ function guide.draw(state, viewport, scroll)
 				end
 			end
 			for _, row in ipairs(rows) do
-				local detail = theme.wrap(14, "UI", row.detail or "", textW)
+				local detail = theme.wrap(fontSize.body, "UI", row.detail or "", textW)
 				local rowH = math.max(70, 40 + #detail * 20)
 				SetDrawLayer(nil, 1)
-				theme.box(PAD, cy, inner, rowH, colors.panel, colors.line, 10)
+				theme.box(PAD, cy, inner, rowH, colors.panel, colors.line, theme.radius.card)
 				SetDrawLayer(nil, 2)
 				local style = CATEGORY_STYLE[row.category] or CATEGORY_STYLE.Skills
-				local tagLabelW = theme.width(13, "UI BOLD", row.category) + 20
+				local tagLabelW = theme.width(fontSize.body, "UI BOLD", row.category) + 20
 				theme.rect(PAD + 18, cy + 18, tagLabelW, 26, style.fill, 6)
-				theme.text(PAD + 28, cy + 23, 13, "UI BOLD", style.text, row.category)
+				theme.text(PAD + 28, cy + 23, fontSize.body, "UI BOLD", style.text, row.category)
 				local textX = PAD + 18 + tagW + 16
-				theme.text(textX, cy + 14, 15, "UI BOLD", colors.text, row.title)
+				theme.text(textX, cy + 14, fontSize.heading, "UI BOLD", colors.text, row.title)
 				local dy = cy + 38
 				for _, line in ipairs(detail) do
-					theme.text(textX, dy, 14, "UI", colors.muted, line)
+					theme.text(textX, dy, fontSize.body, "UI", colors.muted, line)
 					dy = dy + 20
 				end
 				local impactX = textX + textW + 20
@@ -665,21 +660,19 @@ function guide.draw(state, viewport, scroll)
 					else
 						label = percentText(value) .. " " .. focus
 					end
-					theme.text(impactX, cy + 16, 15, "UI BOLD", value >= 0.005 and colors.text or colors.faint, label)
+					theme.text(impactX, cy + 16, fontSize.heading, "UI BOLD", value >= 0.005 and colors.text or colors.faint, label)
 					theme.rect(impactX, cy + 42, impactW, 6, colors.track, 3)
 					if value > 0 then
 						theme.rect(impactX, cy + 42, math.max(6, impactW * math.min(1, value / largest)), 6, colors.accent, 3)
 					end
 				else
-					theme.text(impactX, cy + 16, 14, "UI", colors.faint, "not measured")
+					theme.text(impactX, cy + 16, fontSize.body, "UI", colors.faint, "not measured")
 				end
 				if row.actionLabel then
-					local aw = theme.width(14, "UI", row.actionLabel) + 28
-					local ax = PAD + inner - aw - 18
-					local primary = row.action == "copyAssumptions"
-					theme.box(ax, cy + (rowH - 36) / 2, aw, 36, colors.panel, primary and "7A5A1A" or "3D4B7A", 8)
-					theme.text(ax + 14, cy + (rowH - 36) / 2 + 10, 14, "UI", primary and colors.accentText or colors.text, row.actionLabel)
-					table.insert(buttons, { x = ax, y = cy + (rowH - 36) / 2, w = aw, h = 36, onClick = function() state.onAction(row) end })
+					local aw, ah = ui.buttonWidth(row.actionLabel), theme.metrics.button
+					local ax, ay = PAD + inner - aw - 18, cy + (rowH - ah) / 2
+					ui.drawButton(ax, ay, aw, ah, row.actionLabel, { primary = row.action == "copyAssumptions" })
+					table.insert(buttons, { x = ax, y = ay, w = aw, h = ah, onClick = function() state.onAction(row) end })
 				end
 				if row.item then
 					-- Hover only: shows PoB's tooltip of the guide's item, compared with yours.

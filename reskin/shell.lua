@@ -3,9 +3,12 @@
 -- drawn into the space left over instead of the fixed 312 px sidebar layout.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local popover = require("reskin.popover")
 local loadouts = require("reskin.loadouts")
+local overview = require("reskin.overview")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local shell = { }
 
@@ -14,7 +17,6 @@ local NAV_Y = 88
 local PANEL_WIDTH = 290
 local RAIL_WIDTH = 44
 local PANEL_PAD = 20
-local CHROME_COLOR = "131A33"
 -- PoB's main skill label sits 80 px below the sidebar anchor.
 local MAIN_SKILL_LABEL_OFFSET = 80
 local PANEL_CONTROL_WIDTH = PANEL_WIDTH - PANEL_PAD * 2
@@ -165,7 +167,7 @@ function shell.installChromeFilter()
 		-- Builds list: the app controls' box becomes a reskin card (the inner fill is skipped).
 		if handle == nil and main.mode == "LIST" and x == 0 and (h == 58 or h == 54) and y + h == main.screenH then
 			if w == 312 then
-				theme.box(-8, y - 4, w + 8, h + 12, colors.panel, colors.line, 10)
+				theme.box(-8, y - 4, w + 8, h + 12, colors.panel, colors.line, theme.radius.card)
 			end
 			return
 		end
@@ -202,16 +204,16 @@ local function pointChips(str)
 		chip.title = string.format("%d / %d %s", chip.used, chip.max, labels[index] or "points")
 		local left = chip.max - chip.used
 		chip.note = left > 0 and (left .. (left == 1 and " point left" or " points left")) or left == 0 and "all spent" or (-left .. " too many")
-		chip.width = math.max(theme.width(14, "UI BOLD", chip.title), theme.width(12, "UI", chip.note)) + 24
+		chip.width = math.max(theme.width(fontSize.body, "UI BOLD", chip.title), theme.width(fontSize.small, "UI", chip.note)) + 24
 		chip.style = left > 0 and "open" or left == 0 and "done" or "over"
 	end
 	return chips
 end
 
 local CHIP_STYLES = {
-	open = { fill = "33260C", border = "7A5A1A", title = "FFD47A", note = colors.warn },
+	open = { fill = colors.warnFill, border = colors.warnBorder, title = colors.warnText, note = colors.warn },
 	done = { fill = colors.tile, border = colors.line, title = colors.text, note = colors.good },
-	over = { fill = "2E1A22", border = "7A2E2A", title = colors.bad, note = colors.bad },
+	over = { fill = colors.badFill, border = colors.badBorder, title = colors.bad, note = colors.bad },
 }
 local CHIP_GAP = 8
 
@@ -229,8 +231,8 @@ local function drawPoints(control)
 	for _, chip in ipairs(pointChips(control.str)) do
 		local style = CHIP_STYLES[chip.style]
 		theme.box(x, y, chip.width, control.height, style.fill, style.border, 8)
-		theme.text(x + 12, y + 3, 14, "UI BOLD", style.title, chip.title)
-		theme.text(x + 12, y + 21, 12, "UI", style.note, chip.note)
+		theme.text(x + 12, y + 3, fontSize.body, "UI BOLD", style.title, chip.title)
+		theme.text(x + 12, y + 21, fontSize.small, "UI", style.note, chip.note)
 		x = x + chip.width + CHIP_GAP
 	end
 	if control:IsMouseInBounds() and control.req then
@@ -350,10 +352,14 @@ local function layoutPanel(build)
 					self.width = PANEL_CONTROL_WIDTH - labelW - (library and 122 or 0)
 				end
 				local x, y = self:GetPos()
-				theme.text(x - labelW, y + 3, 13, "UI", colors.muted, entry[2])
+				theme.text(x - labelW, y + 3, fontSize.body, "UI", colors.muted, entry[2])
 				return classDraw(self, ...)
 			end
 		end
+	end
+	if c.mainSkillLabel then
+		c.mainSkillLabel.label = theme.esc("muted") .. "MAIN SKILL"
+		c.mainSkillLabel.height = 12
 	end
 	c.statBox.shown = false
 	-- PoB shows its warnings again after every calculation (at the old stat list's bottom):
@@ -384,6 +390,12 @@ function shell.attachAppControls()
 			return 4
 		end
 		return panelLeft() + PANEL_PAD
+	end
+	-- PoB's 16 px labels next to the buttons ran past the panel's edge.
+	for _, name in ipairs({ "forkLabel", "versionLabel" }) do
+		if main.controls[name] then
+			main.controls[name].height = 13
+		end
 	end
 end
 
@@ -437,17 +449,17 @@ local function drawNav(build)
 end
 
 function shell.tabWidth(item)
-	return theme.width(15, "UI BOLD", item[2]) + 28
+	return theme.width(fontSize.body, "UI BOLD", item[2]) + 28
 end
 
 function shell.drawTab(build, item, x)
 	local width = shell.tabWidth(item)
 	local active = build.viewMode == item[1]
 	local hover = hit({ x = x, y = NAV_Y, w = width, h = HEADER_HEIGHT - NAV_Y }, GetCursorPos())
-	local color = item.accent and colors.accent or (active or hover) and colors.text or colors.muted
-	theme.text(x + 14, NAV_Y + 11, 15, active and "UI BOLD" or "UI", color, item[2])
+	local color = (item.accent or active) and colors.accentText or hover and colors.strong or colors.muted
+	theme.text(x + 14, NAV_Y + 12, fontSize.body, active and "UI BOLD" or "UI", color, item[2])
 	if active then
-		theme.rect(x + 8, HEADER_HEIGHT - 3, width - 16, 3, colors.accent)
+		theme.rect(x + 8, HEADER_HEIGHT - 2, width - 16, 2, colors.accent)
 	end
 	addButton(x, NAV_Y, width, HEADER_HEIGHT - NAV_Y, function()
 		build.viewMode = item[1]
@@ -458,15 +470,15 @@ end
 local function drawHeader(build)
 	local screenW = main.screenW
 	SetDrawLayer(5, -10)
-	theme.rect(0, 0, screenW, HEADER_HEIGHT, CHROME_COLOR)
+	theme.rect(0, 0, screenW, HEADER_HEIGHT, colors.chrome)
 	theme.rect(0, HEADER_HEIGHT - 1, screenW, 1, colors.line)
 	SetDrawLayer(5, 1)
-	local name = build.buildName or ""
-	theme.text(116, 10, 26, "UI DISPLAY", colors.text, name)
+	local name = (build.buildName or ""):upper()
+	theme.text(116, 14, fontSize.title, "UI BOLD", colors.text, name)
 	if build.unsaved then
-		local x = 116 + theme.width(26, "UI DISPLAY", name) + 14
+		local x = 116 + theme.width(fontSize.title, "UI BOLD", name) + 14
 		theme.rect(x, 24, 8, 8, colors.warn, 4)
-		theme.text(x + 14, 19, 13, "UI", colors.warn, "Unsaved changes")
+		theme.text(x + 14, 19, fontSize.body, "UI", colors.warn, "Unsaved changes")
 	end
 	drawNav(build)
 end
@@ -546,26 +558,33 @@ local function panelRows(output)
 	return rows
 end
 
+local ROW_STEP = 24
+local VALUE_SIZE = fontSize.body
+
 -- Draws segments right-aligned at `right`; keyed ones become hover areas.
 local function drawSegments(segments, right, y)
 	local width = 0
 	for _, part in ipairs(segments) do
-		part.width = theme.width(14, "UI BOLD", part.text)
+		part.width = theme.width(VALUE_SIZE, "UI BOLD", part.text)
 		width = width + part.width
 	end
 	local x = right - width
 	for _, part in ipairs(segments) do
-		theme.text(x, y, 14, "UI BOLD", part.color, part.text)
+		theme.text(x, y, VALUE_SIZE, "UI BOLD", part.color, part.text)
 		if part.key then
-			popover.area(part.key, x - 2, y - 4, part.width + 4, 24)
+			popover.area(part.key, x - 2, y - 4, part.width + 4, 22)
 		end
 		x = x + part.width
 	end
 end
 
+local function sectionTitle(x, y, text)
+	theme.text(x, y, fontSize.small, "UI BOLD", colors.muted, text)
+	return y + 22
+end
+
 local function drawRail(x, y)
-	theme.box(x + 8, y + 12, 28, 28, colors.tile, "3D4B7A", 6)
-	theme.text(x + 22, y + 16, 15, "UI BOLD", colors.text, "<", "CENTER_X")
+	ui.drawButton(x + 8, y + 12, 28, 28, "<")
 	if state.toastPending then
 		theme.rect(x + 30, y + 8, 10, 10, colors.accent, 5)
 	end
@@ -581,44 +600,105 @@ local function warningCount(build)
 end
 
 -- PoB's warnings (too many points, missing anoints...), explained on the Overview.
+-- Returns the y below it.
 local function drawWarnings(build, x, y, width)
 	local count = warningCount(build)
 	if count == 0 or not main.showWarnings then
-		return
+		return y
 	end
 	local label = count == 1 and "1 warning" or (count .. " warnings")
 	local link = build.viewMode == "OVERVIEW" and "explained on the left" or "see Overview >"
-	theme.box(x, y, width, 34, "2E2410", colors.warn, 8)
-	theme.text(x + 12, y + 9, 14, "UI BOLD", colors.warn, label)
-	theme.text(x + width - 12, y + 9, 13, "UI", colors.muted, link, "RIGHT_X")
-	addButton(x, y, width, 34, function() build.viewMode = "OVERVIEW" end)
+	theme.box(x, y, width, 32, colors.warnFill, colors.warnBorder, 6)
+	theme.text(x + 12, y + 8, fontSize.body, "UI BOLD", colors.warn, "\226\154\160  " .. label)
+	theme.text(x + width - 12, y + 9, fontSize.small, "UI", colors.muted, link, "RIGHT_X")
+	addButton(x, y, width, 32, function() build.viewMode = "OVERVIEW" end)
+	return y + 32
+end
+
+-- Resources (mana, spirit, movement...): a value per row; attributes explain each number.
+local function drawResources(rows, x, y, width)
+	y = sectionTitle(x, y, "RESOURCES")
+	for _, row in ipairs(rows) do
+		theme.text(x, y, VALUE_SIZE, "UI", colors.muted, row[1])
+		local segments = { }
+		for index, part in ipairs(row.parts or { { text = row[2], key = row.key } }) do
+			if index > 1 then
+				table.insert(segments, { text = ", ", color = colors.muted })
+			end
+			table.insert(segments, segment(part.text, part.key))
+		end
+		drawSegments(segments, x + width, y)
+		y = y + ROW_STEP - 2
+	end
+	return y
+end
+
+local AILMENT_STEP = 18
+local AILMENT_COLORS = { immune = colors.good, avoid = colors.text, none = colors.faint }
+
+-- Two columns: each ailment and whether you are immune, avoid it sometimes, or not at all.
+local function drawAilments(rows, x, y, width)
+	y = sectionTitle(x, y, "AILMENTS")
+	local perColumn = math.ceil(#rows / 2)
+	local columnW = (width - 16) / 2
+	for index, row in ipairs(rows) do
+		local column = index > perColumn and 1 or 0
+		local cx = x + column * (columnW + 16)
+		local ry = y + ((index - 1) % perColumn) * AILMENT_STEP
+		theme.text(cx, ry, fontSize.small, "UI", colors.muted, row.label)
+		if row.kind ~= "none" then
+			theme.text(cx + columnW, ry, fontSize.small, "UI BOLD", AILMENT_COLORS[row.kind], row.text, "RIGHT_X")
+		end
+	end
+	return y + perColumn * AILMENT_STEP
+end
+
+-- Height a section takes: its title and its rows.
+local function sectionHeight(rowCount, step)
+	return 22 + rowCount * step + 16
 end
 
 local function drawPanel(build)
 	local width = shell.panelWidth()
 	local x, y = main.screenW - width, HEADER_HEIGHT
 	SetDrawLayer(5, -10)
-	theme.rect(x, y, width, main.screenH - y, CHROME_COLOR)
+	theme.rect(x, y, width, main.screenH - y, colors.chrome)
 	theme.rect(x, y, 1, main.screenH - y, colors.line)
 	SetDrawLayer(5, 1)
 	if panelHidden() then
 		return drawRail(x, y)
 	end
-	local inner = width - PANEL_PAD * 2
-	theme.text(x + PANEL_PAD, y + 16, 16, "UI BOLD", colors.text, "Your build")
-	local hideW = theme.width(13, "UI", "Hide >") + 16
-	theme.text(x + width - PANEL_PAD - hideW + 8, y + 18, 13, "UI", colors.muted, "Hide >")
+	local left, inner = x + PANEL_PAD, width - PANEL_PAD * 2
+	theme.text(left, y + 18, fontSize.body, "UI BOLD", colors.text, "YOUR BUILD")
+	local hideW = theme.width(fontSize.small, "UI", "Hide >") + 16
+	theme.text(x + width - PANEL_PAD - hideW + 8, y + 19, fontSize.small, "UI", colors.muted, "Hide >")
 	addButton(x + width - PANEL_PAD - hideW, y + 12, hideW, 26, function() setPanelHidden(true) end)
 	local _, rowY = build.controls.statBoxAnchor:GetPos()
 	rowY = rowY + 14
 	local output = build.calcsTab.mainOutput or { }
 	for _, row in ipairs(panelRows(output)) do
-		theme.text(x + PANEL_PAD, rowY, 14, "UI", colors.muted, row[1])
-		drawSegments(row.segments, x + PANEL_PAD + inner, rowY)
-		theme.rect(x + PANEL_PAD, rowY + 26, inner, 1, "222C4D")
-		rowY = rowY + 34
+		theme.text(left, rowY, VALUE_SIZE, "UI", colors.muted, row[1])
+		drawSegments(row.segments, left + inner, rowY)
+		rowY = rowY + ROW_STEP
 	end
-	drawWarnings(build, x + PANEL_PAD, rowY + 4, inner)
+	rowY = drawWarnings(build, left, rowY + 4, inner) + 18
+	-- The app controls (Options, About...) take the panel's bottom; sections that don't fit
+	-- above them are left out, ailments first.
+	local bottom = main.screenH - 64
+	local resources = { }
+	-- Mana, spirit and attributes are already in the rows above.
+	for _, row in ipairs(overview.resources(output)) do
+		if row[1] ~= "Mana" and row[1] ~= "Spirit" and row[1] ~= "Attributes" then
+			table.insert(resources, row)
+		end
+	end
+	if #resources > 0 and rowY + sectionHeight(#resources, ROW_STEP - 2) <= bottom then
+		rowY = drawResources(resources, left, rowY, inner) + 10
+	end
+	local ailments = overview.ailments(output)
+	if #ailments > 0 and rowY + sectionHeight(math.ceil(#ailments / 2), AILMENT_STEP) <= bottom then
+		drawAilments(ailments, left, rowY, inner)
+	end
 end
 
 function shell.draw(build)

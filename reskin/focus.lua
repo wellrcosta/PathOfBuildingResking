@@ -2,7 +2,9 @@
 -- with a pulsing outline for a few seconds, so the eye finds it on the screen it lands on.
 
 local theme = require("reskin.theme")
+local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local focus = { }
 
@@ -107,14 +109,13 @@ end
 function focus.drawTreeBanner(viewPort, missing, extra)
 	local text = string.format("Guide differences:  %s%d to take%s  ·  %s%d the guide doesn't take",
 		theme.esc(colors.good), missing, theme.esc(colors.muted), theme.esc(colors.bad), extra)
-	local w = theme.width(14, "UI", text) + 110
+	local w = theme.width(fontSize.body, "UI", text) + 110
 	local x, y = viewPort.x + (viewPort.width - w) / 2, viewPort.y + 10
-	theme.box(x, y, w, 36, colors.panel, "3D4B7A", 8)
-	theme.text(x + 14, y + 10, 14, "UI", colors.muted, text)
-	local bx = x + w - 70
-	theme.box(bx, y + 5, 60, 26, colors.tile, "3D4B7A", 6)
-	theme.text(bx + 30, y + 10, 13, "UI", colors.text, "Hide", "CENTER_X")
-	treeMarks.hideRect = { x = bx, y = y + 5, w = 60, h = 26 }
+	theme.box(x, y, w, 36, colors.panel, colors.control, theme.radius.tile)
+	theme.text(x + 14, y + 11, fontSize.body, "UI", colors.muted, text)
+	local bx, bh = x + w - 70, theme.metrics.buttonCompact
+	ui.drawButton(bx, y + 6, 60, bh, "Hide")
+	treeMarks.hideRect = { x = bx, y = y + 6, w = 60, h = bh }
 end
 
 -- Clicks on the banner's Hide button (the tree takes every other click).

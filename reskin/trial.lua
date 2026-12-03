@@ -6,6 +6,7 @@
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local trial = { }
 
@@ -104,22 +105,22 @@ function trial.draw(x, y, width)
 		return
 	end
 	SetDrawLayer(90, 0)
-	theme.box(x, y, width, BAR_HEIGHT, "1C2A4A", colors.accent, 8)
-	theme.text(x + 14, y + 13, 15, "UI BOLD", colors.accentText, "Trying: " .. current.label)
-	local labelW = theme.width(15, "UI BOLD", "Trying: " .. current.label) + 24
+	theme.box(x, y, width, BAR_HEIGHT, colors.accentFill, colors.accent, 8)
+	theme.text(x + 14, y + 13, fontSize.heading, "UI BOLD", colors.accentText, "Trying: " .. current.label)
+	local labelW = theme.width(fontSize.heading, "UI BOLD", "Trying: " .. current.label) + 24
 	local after = snapshot(current.build.calcsTab.mainOutput or { })
 	local cx = x + 14 + labelW
 	local list = changes(current.before, after)
 	if #list == 0 then
-		theme.text(cx, y + 14, 14, "UI", colors.muted, "no change to your numbers")
+		theme.text(cx, y + 14, fontSize.body, "UI", colors.muted, "no change to your numbers")
 	end
 	local buttonsW = ui.buttonWidth("Keep") + ui.buttonWidth("Undo") + 24
 	for _, part in ipairs(list) do
-		local w = theme.width(14, "UI BOLD", part.label) + 18
+		local w = theme.width(fontSize.body, "UI BOLD", part.label) + 18
 		if cx + w > x + width - buttonsW then
 			break
 		end
-		theme.text(cx, y + 14, 14, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+		theme.text(cx, y + 14, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 		cx = cx + w
 	end
 	local bx = x + width - buttonsW + 8

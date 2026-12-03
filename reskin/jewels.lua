@@ -9,6 +9,7 @@ local timeless = require("reskin.timeless")
 local clusterLayout = require("reskin.cluster_layout")
 local trial = require("reskin.trial")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local jewels = { }
 
@@ -24,7 +25,7 @@ local ALSO_GRANT = "^Added Small Passive Skills also grant: "
 local clicks = ui.clicks()
 local state = { choices = { }, trades = { } }
 
-local RARITY_COLORS = { RARE = "FFE04D", UNIQUE = "F0A868", MAGIC = "9DAEFF", RELIC = "7FE0A8" }
+local RARITY_COLORS = { RARE = colors.rarityRare, UNIQUE = colors.rarityUnique, MAGIC = colors.rarityMagic, RELIC = colors.rarityRelic }
 
 -- Jewels in the tree ----------------------------------------------------------------------
 
@@ -285,10 +286,7 @@ end
 -- Drawing ---------------------------------------------------------------------------------
 
 local function checkbox(x, y, checked)
-	theme.box(x, y, 20, 20, checked and "3A2C0E" or colors.tile, checked and colors.accent or "3D4B7A", 5)
-	if checked then
-		theme.text(x + 10, y + 1, 14, "UI BOLD", colors.accentText, "x", "CENTER_X")
-	end
+	ui.drawCheck(x + 1, y + 1, checked)
 end
 
 local function worthText(worth, allocated)
@@ -307,12 +305,12 @@ end
 
 local function optionRow(x, y, width, checked, title, note, right, rightColor, onToggle)
 	checkbox(x, y + 2, checked)
-	ui.fitted(x + 34, y, 15, "UI BOLD", colors.text, title, width - 230)
+	ui.fitted(x + 34, y, fontSize.heading, "UI BOLD", colors.text, title, width - 230)
 	if note then
-		theme.text(x + 34, y + 22, 13, "UI", colors.faint, note)
+		theme.text(x + 34, y + 22, fontSize.body, "UI", colors.faint, note)
 	end
 	if right then
-		theme.text(x + width, y + 2, 14, "UI BOLD", rightColor or colors.muted, right, "RIGHT_X")
+		theme.text(x + width, y + 2, fontSize.body, "UI BOLD", rightColor or colors.muted, right, "RIGHT_X")
 	end
 	if onToggle then
 		clicks:add({ x = x - 6, y = y - 6, w = width + 12, h = ROW_HEIGHT - 4 }, onToggle)
@@ -362,39 +360,36 @@ local function drawLayouts(build, entry, info, choices, x, y, width)
 	local subtitle = #options > 0
 		and "Where a notable lands depends on the passive count and on the other notables. Fewer points is better; more accepted notables means more listings, so cheaper."
 		or "No layout check here (pick the notables you want first, at most one left out)."
-	local subtitleH = ui.wrappedHeight(12, "UI", subtitle, inner, 16)
+	local subtitleH = ui.wrappedHeight(fontSize.small, "UI", subtitle, inner, 16)
 	local rowsH = 0
 	for _, option in ipairs(options) do
 		local _, others = layoutText(info, option)
-		rowsH = rowsH + 24 + (others and ui.wrappedHeight(13, "UI", others, textW, 17) or 0) + 12
+		rowsH = rowsH + 24 + (others and ui.wrappedHeight(fontSize.body, "UI", others, textW, 17) or 0) + 12
 	end
 	rowsH = rowsH + 36
-	theme.box(x, y, width, 52 + subtitleH + rowsH, colors.panel, colors.line, 12)
-	theme.text(cx, y + 16, 16, "UI BOLD", colors.text, "Passive count and the other notable")
-	local cy = y + 42 + ui.wrapped(cx, y + 42, 12, "UI", colors.faint, subtitle, inner, 16) + 10
+	theme.box(x, y, width, 52 + subtitleH + rowsH, colors.panel, colors.line, theme.radius.card)
+	theme.text(cx, y + 16, fontSize.heading, "UI BOLD", colors.text, "Passive count and the other notable")
+	local cy = y + 42 + ui.wrapped(cx, y + 42, fontSize.small, "UI", colors.faint, subtitle, inner, 16) + 10
 	for index, option in ipairs(options) do
 		local passives, others = layoutText(info, option)
-		local rowH = 24 + (others and ui.wrappedHeight(13, "UI", others, textW, 17) or 0)
+		local rowH = 24 + (others and ui.wrappedHeight(fontSize.body, "UI", others, textW, 17) or 0)
 		checkbox(cx, cy, choices.layout == index)
 		local mine = option.nodeCount == info.nodeCount and "  (yours has " .. info.nodeCount .. ")" or ""
-		theme.text(cx + 34, cy + 1, 15, "UI BOLD", colors.text, passives .. mine)
+		theme.text(cx + 34, cy + 1, fontSize.heading, "UI BOLD", colors.text, passives .. mine)
 		if others then
-			ui.wrapped(cx + 34, cy + 24, 13, "UI", colors.muted, others, textW, 17)
+			ui.wrapped(cx + 34, cy + 24, fontSize.body, "UI", colors.muted, others, textW, 17)
 		end
 		clicks:add({ x = cx - 6, y = cy - 6, w = inner + 12, h = rowH + 10 }, function() choices.layout = index end)
 		-- Try the layout in the build: the jewel rewritten, your notables allocated again.
-		local tryW = theme.width(13, "UI", "Try") + 20
-		local bx = cx + inner - tryW
-		theme.box(bx, cy - 2, tryW, 24, clicks:hovered(bx, cy - 2, tryW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-		theme.text(bx + 10, cy + 2, 13, "UI", colors.text, "Try")
-		clicks:add({ x = bx, y = cy - 2, w = tryW, h = 24 }, function()
+		local tryW = ui.buttonWidth("Try")
+		ui.compactButton(clicks, cx + inner - tryW, cy - 2, "Try", nil, function()
 			local label = option.nodeCount .. " passives" .. (option.others and (", " .. option.others[1]) or "")
 			trial.clusterJewel(build, entry.item, entry.nodeId, optionRaw(entry, info, choices, option), wantedNotables(info, choices), label)
 		end)
 		cy = cy + rowH + 12
 	end
 	checkbox(cx, cy, choices.layout == false)
-	theme.text(cx + 34, cy + 1, 15, "UI BOLD", colors.text, "Any passive count, any other notable (no position check)")
+	theme.text(cx + 34, cy + 1, fontSize.heading, "UI BOLD", colors.text, "Any passive count, any other notable (no position check)")
 	clicks:add({ x = cx - 6, y = cy - 6, w = inner + 12, h = 34 }, function() choices.layout = false end)
 	return y + 52 + subtitleH + rowsH
 end
@@ -403,9 +398,9 @@ local function drawCluster(build, entry, x, y, width)
 	local info = clusterInfo(build, entry)
 	measureNext(build, info)
 	local choices = choicesFor(entry, info)
-	theme.text(x, y, 13, "UI", colors.faint, "Find a cluster jewel on trade")
-	theme.text(x, y + 18, 26, "UI DISPLAY", RARITY_COLORS[entry.item.rarity] or colors.text, entry.item.title or entry.item.name)
-	theme.text(x, y + 52, 14, "UI", colors.muted, info.baseName .. (info.nodeCount and (" · " .. info.nodeCount .. " passives") or "") .. (info.skill and (" · " .. info.skill.name) or ""))
+	theme.text(x, y, fontSize.body, "UI", colors.faint, "Find a cluster jewel on trade")
+	theme.text(x, y + 20, fontSize.title, "UI BOLD", RARITY_COLORS[entry.item.rarity] or colors.text, (entry.item.title or entry.item.name):upper())
+	theme.text(x, y + 52, fontSize.body, "UI", colors.muted, info.baseName .. (info.nodeCount and (" · " .. info.nodeCount .. " passives") or "") .. (info.skill and (" · " .. info.skill.name) or ""))
 	y = y + 84
 	local allocated, total = 0, #info.notables
 	for _, notable in ipairs(info.notables) do
@@ -413,17 +408,17 @@ local function drawCluster(build, entry, x, y, width)
 	end
 	if total > 0 and allocated < total then
 		local text = string.format("You use %d of its %d notables. Searching only for the ones you use finds more jewels, and cheaper.", allocated, total)
-		local lines = theme.wrap(14, "UI", text, width - 36)
-		theme.box(x, y, width, 20 + #lines * 20, "33260C", "7A5A1A", 10)
+		local lines = theme.wrap(fontSize.body, "UI", text, width - 36)
+		theme.box(x, y, width, 20 + #lines * 20, colors.warnFill, colors.warnBorder, 10)
 		for index, line in ipairs(lines) do
-			theme.text(x + 18, y + 10 + (index - 1) * 20, 14, "UI", "DCD6CC", line)
+			theme.text(x + 18, y + 10 + (index - 1) * 20, fontSize.body, "UI", colors.body, line)
 		end
 		y = y + 20 + #lines * 20 + 16
 	end
 	local cardTop = y
 	local rows = 1 + #info.notables + #info.extras + (info.sockets > 0 and 1 or 0)
-	theme.box(x, y, width, 56 + rows * ROW_HEIGHT, colors.panel, colors.line, 12)
-	theme.text(x + 20, y + 16, 16, "UI BOLD", colors.text, "What the jewel must have")
+	theme.box(x, y, width, 56 + rows * ROW_HEIGHT, colors.panel, colors.line, theme.radius.card)
+	theme.text(x + 20, y + 16, fontSize.heading, "UI BOLD", colors.text, "What the jewel must have")
 	local cx, cy, inner = x + 20, y + 52, width - 40
 	cy = optionRow(cx, cy, inner, true, info.baseName .. (info.skill and (": " .. info.skill.name) or ""), "The jewel type. Its notables only roll on this one.", "required")
 	for _, notable in ipairs(info.notables) do
@@ -475,30 +470,27 @@ local function drawPrices(tradeState, x, y, width, describe, try)
 		return y
 	end
 	if prices.loading then
-		theme.text(x, y, 14, "UI", colors.muted, "Checking prices...")
+		theme.text(x, y, fontSize.body, "UI", colors.muted, "Checking prices...")
 		return y + 24
 	elseif prices.error then
-		for index, line in ipairs(theme.wrap(13, "UI", prices.error, width)) do
-			theme.text(x, y + (index - 1) * 18, 13, "UI", colors.bad, line)
+		for index, line in ipairs(theme.wrap(fontSize.body, "UI", prices.error, width)) do
+			theme.text(x, y + (index - 1) * 18, fontSize.body, "UI", colors.bad, line)
 		end
 		return y + 40
 	end
-	theme.text(x, y, 14, "UI BOLD", colors.text, string.format("%d listed. Cheapest:", prices.total or 0))
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.text, string.format("%d listed. Cheapest:", prices.total or 0))
 	y = y + 24
 	for index, price in ipairs(prices.list or { }) do
-		theme.text(x, y, 14, "UI BOLD", colors.accentText, price)
+		theme.text(x, y, fontSize.body, "UI BOLD", colors.accentText, price)
 		local item = prices.items and prices.items[index]
 		local note = describe and describe(item) or listingNote(item)
 		local action = try and try(item)
-		local tryW = action and theme.width(13, "UI", "Try") + 20 or 0
+		local tryW = action and ui.buttonWidth("Try") or 0
 		if action then
-			local bx = x + width - tryW
-			theme.box(bx, y - 3, tryW, 24, clicks:hovered(bx, y - 3, tryW, 24) and colors.track or colors.tile, "3D4B7A", 6)
-			theme.text(bx + 10, y + 1, 13, "UI", colors.text, "Try")
-			clicks:add({ x = bx, y = y - 3, w = tryW, h = 24 }, action)
+			ui.compactButton(clicks, x + width - tryW, y - 3, "Try", nil, action)
 		end
 		if note then
-			y = y + math.max(ui.wrapped(x + 90, y, 13, "UI", colors.muted, note, width - 90 - tryW - 8, 17), 24) + 4
+			y = y + math.max(ui.wrapped(x + 90, y, fontSize.body, "UI", colors.muted, note, width - 90 - tryW - 8, 17), 24) + 4
 		else
 			y = y + 24
 		end
@@ -507,25 +499,25 @@ local function drawPrices(tradeState, x, y, width, describe, try)
 end
 
 local function drawSearchPanel(build, entry, query, missing, summary, x, y, width, height, needsStats, describe, try)
-	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x, y, 1, height, colors.line)
 	local cx, inner = x + PAD, width - PAD * 2
 	local cy = y + 20
-	theme.text(cx, cy, 18, "UI BOLD", colors.text, "The search")
+	theme.text(cx, cy, fontSize.title, "UI BOLD", colors.text, "The search")
 	cy = cy + 30
-	for _, line in ipairs(theme.wrap(14, "UI", summary, inner)) do
-		theme.text(cx, cy, 14, "UI", colors.muted, line)
+	for _, line in ipairs(theme.wrap(fontSize.body, "UI", summary, inner)) do
+		theme.text(cx, cy, fontSize.body, "UI", colors.muted, line)
 		cy = cy + 20
 	end
 	cy = cy + 12
 	local ready, statsError = trade.statsReady()
 	if needsStats and not ready then
-		theme.text(cx, cy, 13, "UI", statsError and colors.bad or colors.faint, statsError and ("Could not load the trade site's stats: " .. statsError) or "Loading the trade site's stats...")
+		theme.text(cx, cy, fontSize.body, "UI", statsError and colors.bad or colors.faint, statsError and ("Could not load the trade site's stats: " .. statsError) or "Loading the trade site's stats...")
 		return
 	end
 	if #missing > 0 then
-		for _, line in ipairs(theme.wrap(13, "UI", "Not on the trade site, left out: " .. table.concat(missing, "; "), inner)) do
-			theme.text(cx, cy, 13, "UI", colors.warn, line)
+		for _, line in ipairs(theme.wrap(fontSize.body, "UI", "Not on the trade site, left out: " .. table.concat(missing, "; "), inner)) do
+			theme.text(cx, cy, fontSize.body, "UI", colors.warn, line)
 			cy = cy + 18
 		end
 		cy = cy + 8
@@ -564,17 +556,17 @@ end
 local GROUP_TITLES = { timeless = "Timeless", cluster = "Cluster jewels", other = "Other jewels" }
 
 local function drawList(build, list, x, y, width, height)
-	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x + width - 1, y, 1, height, colors.line)
 	local cx, cy = x + 16, y + 16
 	ui.button(clicks, cx, cy, "< Equipped items", false, function() state.open = false end)
 	cy = cy + 48
-	theme.text(cx, cy, 18, "UI BOLD", colors.text, "Jewels in your tree")
+	theme.text(cx, cy, fontSize.title, "UI BOLD", colors.text, "Jewels in your tree")
 	cy = cy + 32
 	local lastKind
 	for index, entry in ipairs(list) do
 		if entry.kind ~= lastKind then
-			theme.text(cx, cy, 13, "UI BOLD", colors.faint, GROUP_TITLES[entry.kind])
+			theme.text(cx, cy, fontSize.body, "UI BOLD", colors.faint, GROUP_TITLES[entry.kind])
 			cy = cy + 22
 			lastKind = entry.kind
 		end
@@ -585,8 +577,8 @@ local function drawList(build, list, x, y, width, height)
 		elseif clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(rect.x, rect.y, rect.w, rect.h, colors.tile, 8)
 		end
-		ui.fitted(cx, cy, 14, "UI BOLD", RARITY_COLORS[entry.item.rarity] or colors.text, entry.item.title or entry.item.name, width - 40)
-		ui.fitted(cx, cy + 20, 12, "UI", colors.faint, listLabel(build, entry), width - 40)
+		ui.fitted(cx, cy, fontSize.body, "UI BOLD", RARITY_COLORS[entry.item.rarity] or colors.text, entry.item.title or entry.item.name, width - 40)
+		ui.fitted(cx, cy + 20, fontSize.small, "UI", colors.faint, listLabel(build, entry), width - 40)
 		clicks:add(rect, function() state.selected = index end)
 		cy = cy + 48
 		if cy > y + height - 40 then
@@ -661,12 +653,12 @@ function jewels.draw(build, viewport)
 	local mainX = viewport.x + LIST_WIDTH
 	local mainW = viewport.width - LIST_WIDTH - SEARCH_WIDTH
 	if not entry then
-		theme.text(mainX + PAD, viewport.y + 24, 16, "UI BOLD", colors.text, "No jewels in your tree")
+		theme.text(mainX + PAD, viewport.y + 24, fontSize.heading, "UI BOLD", colors.text, "No jewels in your tree")
 	elseif entry.kind == "cluster" or entry.kind == "timeless" then
 		drawFinder(build, entry, viewport, mainX, mainW)
 	else
-		theme.text(mainX + PAD, viewport.y + 24, 16, "UI BOLD", colors.text, entry.item.title or entry.item.name)
-		theme.text(mainX + PAD, viewport.y + 52, 14, "UI", colors.muted, "Searched like gear: its mods, ranked by what your build loses without them.")
+		theme.text(mainX + PAD, viewport.y + 24, fontSize.heading, "UI BOLD", colors.text, entry.item.title or entry.item.name)
+		theme.text(mainX + PAD, viewport.y + 52, fontSize.body, "UI", colors.muted, "Searched like gear: its mods, ranked by what your build loses without them.")
 		ui.button(clicks, mainX + PAD, viewport.y + 84, "Find a better one on trade", true, function()
 			if state.findOnTrade then
 				state.findOnTrade("Jewel " .. entry.nodeId)

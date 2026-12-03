@@ -8,6 +8,7 @@ local ui = require("reskin.ui")
 local sources = require("reskin.sources")
 local popover = require("reskin.popover")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local stats = { }
 
@@ -18,6 +19,7 @@ local ROW_HEIGHT = 26
 local LABEL_WIDTH = 210
 local NAV_ROW = 26
 local HEADER_ROW = 30
+local BLOCK_HEADER = 36
 local SCROLL_STEP = 60
 local SKILL_SECTION = "SkillSelect"
 local GROUP_TITLES = { "Offense", "Character", "Defense" }
@@ -149,25 +151,26 @@ end
 
 local function drawNav(calcsTab, viewport)
 	local x, y = viewport.x, viewport.y
-	theme.rect(x, y, NAV_WIDTH, viewport.height, "131A33")
+	theme.rect(x, y, NAV_WIDTH, viewport.height, colors.chrome)
 	theme.rect(x + NAV_WIDTH - 1, y, 1, viewport.height, colors.line)
 	state.search:SetAnchor("TOPLEFT", nil, "TOPLEFT", x + PAD, y + 16)
 	local cy = y + 58
 	local groups, skipped = sectionsByGroup(calcsTab)
 	for index, list in ipairs(groups) do
 		if #list > 0 then
-			theme.text(x + PAD, cy + 6, 13, "UI BOLD", colors.faint, GROUP_TITLES[index])
+			ui.sectionLabel(x + PAD, cy + 7, GROUP_TITLES[index], colors.faint)
 			cy = cy + NAV_ROW
 			for _, section in ipairs(list) do
 				local rect = { x = x + 10, y = cy, w = NAV_WIDTH - 20, h = NAV_ROW }
 				local active = state.query == "" and section.id == state.sectionId
 				if active then
-					theme.rect(rect.x, rect.y, rect.w, rect.h, colors.track, 6)
-				elseif clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 					theme.rect(rect.x, rect.y, rect.w, rect.h, colors.tile, 6)
+					theme.rect(rect.x, rect.y + 5, 2, rect.h - 10, colors.accent, 1)
+				elseif clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
+					theme.rect(rect.x, rect.y, rect.w, rect.h, colors.raised, 6)
 				end
 				local title = section.id == SKILL_SECTION and "Skill details" or sectionTitle(section)
-				theme.text(rect.x + 10, rect.y + 5, 14, active and "UI BOLD" or "UI", active and colors.text or colors.muted, title)
+				theme.text(rect.x + 10, rect.y + 6, fontSize.body, active and "UI BOLD" or "UI", active and colors.text or colors.muted, title)
 				clicks:add(rect, function()
 					state.sectionId, state.scroll = section.id, 0
 					state.search:SetText("")
@@ -179,7 +182,7 @@ local function drawNav(calcsTab, viewport)
 		end
 	end
 	if skipped > 0 then
-		theme.text(x + PAD, cy + 8, 12, "UI", colors.faint, skipped .. " sections don't apply to this skill")
+		theme.text(x + PAD, cy + 8, fontSize.small, "UI", colors.faint, skipped .. " sections don't apply to this skill")
 	end
 end
 
@@ -191,11 +194,11 @@ local function drawHeader(x, y, width)
 		local control = item.control
 		local controlWidth = HEADER_CONTROL_WIDTH[item.name]
 		if controlWidth and control:IsShown() then
-			local labelW = theme.width(13, "UI", item.label) + 8
+			local labelW = theme.width(fontSize.body, "UI", item.label) + 8
 			if cx + labelW + controlWidth > x + width then
 				cx, cy = x, cy + HEADER_ROW
 			end
-			theme.text(cx, cy + 5, 13, "UI", colors.muted, item.label)
+			theme.text(cx, cy + 5, fontSize.body, "UI", colors.muted, item.label)
 			control:SetAnchor("TOPLEFT", nil, "TOPLEFT", cx + labelW, cy)
 			control.width, control.height = controlWidth, 20
 			cx = cx + labelW + controlWidth + 18
@@ -225,7 +228,7 @@ local function blockLayout(actor, block, width)
 	local natural = { }
 	for _, row in ipairs(block.rows) do
 		for index, col in ipairs(row.cols) do
-			natural[index] = math.max(natural[index] or 0, theme.width(14, "UI BOLD", cellText(actor, col)) + 18)
+			natural[index] = math.max(natural[index] or 0, theme.width(fontSize.body, "UI BOLD", cellText(actor, col)) + 18)
 		end
 	end
 	local total = 0
@@ -233,9 +236,9 @@ local function blockLayout(actor, block, width)
 		total = total + w
 	end
 	local labelW = #natural > 2 and 150 or LABEL_WIDTH
-	local size = 14
+	local size = fontSize.body
 	if total > width - labelW then
-		size = 12
+		size = fontSize.small
 	end
 	-- Single values share the row evenly; several columns keep their natural widths, scaled
 	-- down together when they still don't fit.
@@ -249,7 +252,7 @@ local function blockLayout(actor, block, width)
 end
 
 local function drawRow(actor, block, row, layout, x, y, offsetX, offsetY)
-	theme.text(x, y + 5, 14, "UI", colors.muted, row.data.label or "")
+	theme.text(x, y + 6, fontSize.body, "UI", colors.muted, row.data.label or "")
 	local cx = x + layout.labelW
 	for index, col in ipairs(row.cols) do
 		local colW = layout.widths[index] or 80
@@ -261,7 +264,7 @@ local function drawRow(actor, block, row, layout, x, y, offsetX, offsetY)
 		elseif clickable and clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(cx - 6, y, colW - 4, ROW_HEIGHT - 2, colors.tile, 5)
 		end
-		theme.text(cx, y + 5 + (14 - layout.size) / 2, layout.size, "UI BOLD", colors.text, cellText(actor, col))
+		theme.text(cx, y + 5 + (fontSize.body - layout.size) / 2, layout.size, "UI BOLD", colors.text, cellText(actor, col))
 		if clickable then
 			clicks:add(rect, function() selectCell(col, row, block) end)
 		end
@@ -278,15 +281,23 @@ local function drawBlocks(calcsTab, blocks, x, top, width, offsetX, offsetY)
 			local ok, extra = pcall(formatCalcStr, block.subSec.data.extra, actor)
 			title = ok and (title .. "   " .. theme.esc(colors.muted) .. StripEscapes(extra)) or title
 		end
-		theme.text(x, y + 8, 15, "UI BOLD", colors.text, title)
-		theme.rect(x, y + 32, width, 1, colors.line)
-		y = y + 40
+		-- Each block is a card: a header band with its title, then rows split by thin lines.
+		local cardH = BLOCK_HEADER + #block.rows * ROW_HEIGHT + 10
+		ui.card(x - 14, y, width + 28, cardH)
+		theme.rect(x - 13, y + 1, width + 26, BLOCK_HEADER - 1, colors.tile, 9)
+		theme.rect(x - 13, y + BLOCK_HEADER - 8, width + 26, 8, colors.tile)
+		theme.rect(x - 13, y + BLOCK_HEADER, width + 26, 1, colors.line)
+		theme.text(x, y + 10, fontSize.body, "UI BOLD", colors.text, title)
+		y = y + BLOCK_HEADER + 4
 		local layout = blockLayout(actor, block, width)
-		for _, row in ipairs(block.rows) do
+		for index, row in ipairs(block.rows) do
+			if index > 1 then
+				theme.rect(x, y - 1, width, 1, colors.line)
+			end
 			drawRow(actor, block, row, layout, x, y, offsetX, offsetY)
 			y = y + ROW_HEIGHT
 		end
-		y = y + 14
+		y = y + 26
 	end
 	return y
 end
@@ -308,7 +319,7 @@ end
 
 local function drawMain(calcsTab, x, y, width, height)
 	local blocks, title = currentBlocks(calcsTab)
-	theme.text(x + PAD, y + 16, 22, "UI BOLD", colors.text, title)
+	theme.text(x + PAD, y + 16, fontSize.title, "UI BOLD", colors.text, title)
 	local headerBottom = drawHeader(x + PAD, y + 52, width - PAD * 2)
 	local listTop = headerBottom + 4
 	local listHeight = y + height - listTop
@@ -316,7 +327,7 @@ local function drawMain(calcsTab, x, y, width, height)
 	SetViewport(x, listTop, width, listHeight)
 	-- Rows scrolled out of the list can't be hovered or clicked.
 	clicks:at(0, 0, state.mainRect)
-	local bottom = drawBlocks(calcsTab, blocks, PAD, 8 - state.scroll, width - PAD * 2, x, listTop)
+	local bottom = drawBlocks(calcsTab, blocks, PAD + 14, 8 - state.scroll, width - PAD * 2 - 28, x, listTop)
 	clicks:at(0, 0, nil)
 	SetViewport()
 	state.mainContent = bottom + state.scroll
@@ -342,8 +353,8 @@ end
 
 local function drawTextSection(section, x, y, width)
 	for _, line in ipairs(section.lines) do
-		for _, wrapped in ipairs(theme.wrap(14, "UI", line, width)) do
-			theme.text(x, y, 14, "UI", colors.text, wrapped)
+		for _, wrapped in ipairs(theme.wrap(fontSize.body, "UI", line, width)) do
+			theme.text(x, y, fontSize.body, "UI", colors.text, wrapped)
 			y = y + 20
 		end
 	end
@@ -380,7 +391,7 @@ end
 
 local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 	if section.label then
-		theme.text(x, y, 14, "UI BOLD", colors.text, section.label)
+		theme.text(x, y, fontSize.body, "UI BOLD", colors.text, section.label)
 		y = y + 24
 	end
 	for _, row in ipairs(section.rowList) do
@@ -391,17 +402,17 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 		else
 			headline, detail = rowTexts(section, row)
 		end
-		local detailLines = detail ~= "" and theme.wrap(12, "UI", detail, width) or { }
+		local detailLines = detail ~= "" and theme.wrap(fontSize.small, "UI", detail, width) or { }
 		local height = 22 + #detailLines * 16 + 6
 		local target = row.mod and row.mod.source and sources.describe(build, row.mod.source).target
 		local rect = { x = x - 8 + offsetX, y = y - 4 + offsetY, w = width + 16, h = height }
 		if target and clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
 			theme.rect(x - 8, y - 4, width + 16, height, colors.tile, 6)
 		end
-		theme.text(x, y, 14, "UI BOLD", colors.text, headline)
+		theme.text(x, y, fontSize.body, "UI BOLD", colors.text, headline)
 		local dy = y + 20
 		for _, line in ipairs(detailLines) do
-			theme.text(x, dy, 12, "UI", colors.faint, line)
+			theme.text(x, dy, fontSize.small, "UI", colors.faint, line)
 			dy = dy + 16
 		end
 		if target then
@@ -410,8 +421,8 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 		y = y + height
 	end
 	if section.footer then
-		for _, line in ipairs(theme.wrap(12, "UI", StripEscapes(section.footer), width)) do
-			theme.text(x, y, 12, "UI", colors.faint, line)
+		for _, line in ipairs(theme.wrap(fontSize.small, "UI", StripEscapes(section.footer), width)) do
+			theme.text(x, y, fontSize.small, "UI", colors.faint, line)
 			y = y + 16
 		end
 	end
@@ -419,13 +430,13 @@ local function drawTableSection(build, section, x, y, width, offsetX, offsetY)
 end
 
 local function drawPanel(build, x, y, width, height)
-	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x, y, 1, height, colors.line)
 	local inner = width - PAD * 2
 	if not state.cell then
-		theme.text(x + PAD, y + 20, 16, "UI BOLD", colors.text, "How a number is built")
-		for index, line in ipairs(theme.wrap(14, "UI", "Click any number to see the calculation behind it and every modifier that feeds it, with where each one comes from.", inner)) do
-			theme.text(x + PAD, y + 50 + (index - 1) * 20, 14, "UI", colors.muted, line)
+		theme.text(x + PAD, y + 20, fontSize.heading, "UI BOLD", colors.text, "How a number is built")
+		for index, line in ipairs(theme.wrap(fontSize.body, "UI", "Click any number to see the calculation behind it and every modifier that feeds it, with where each one comes from.", inner)) do
+			theme.text(x + PAD, y + 50 + (index - 1) * 20, fontSize.body, "UI", colors.muted, line)
 		end
 		return
 	end
@@ -433,8 +444,8 @@ local function drawPanel(build, x, y, width, height)
 	SetViewport(x, y, width, height)
 	clicks:at(0, 0, state.panelRect)
 	local cy = 18 - state.panelScroll
-	theme.text(PAD, cy, 13, "UI", colors.faint, state.cellGroup and (state.cellGroup .. ": how it is built") or "How it is built")
-	theme.text(PAD, cy + 18, 20, "UI BOLD", colors.text, state.cellLabel or "")
+	theme.text(PAD, cy, fontSize.body, "UI", colors.faint, state.cellGroup and (state.cellGroup .. ": how it is built") or "How it is built")
+	theme.text(PAD, cy + 18, fontSize.title, "UI BOLD", colors.text, state.cellLabel or "")
 	cy = cy + 52
 	for _, section in ipairs(state.breakdown.sectionList or { }) do
 		if section.type == "TEXT" then

@@ -9,6 +9,7 @@ local art = require("reskin.art")
 local trade = require("reskin.trade")
 local trial = require("reskin.trial")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local runes = { }
 
@@ -126,7 +127,7 @@ function runes.applies(item)
 end
 
 local function drawIcon(name, x, y, size)
-	theme.rect(x, y, size, size, "0E1428", size / 2)
+	theme.rect(x, y, size, size, colors.well, size / 2)
 	local image = not isEmpty(name) and art.rune(name)
 	if image then
 		art.draw(image, x + 1, y + 1, size - 2, size - 2)
@@ -135,7 +136,7 @@ end
 
 local function drawLines(lines, x, y, width, color)
 	for _, line in ipairs(lines) do
-		y = y + ui.wrapped(x, y, 13, "UI", color, line, width, 17)
+		y = y + ui.wrapped(x, y, fontSize.body, "UI", color, line, width, 17)
 	end
 	return y
 end
@@ -157,7 +158,7 @@ local function drawPicker(build, clicks, slotName, item, index, x, y, width)
 		end
 		return a.rune.name < b.rune.name
 	end)
-	theme.text(x, y, 13, "UI BOLD", colors.muted, "Runes that fit, best for your build first")
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.muted, "Runes that fit, best for your build first")
 	y = y + 22
 	for _, option in ipairs(options) do
 		local name = option.rune.name
@@ -165,20 +166,20 @@ local function drawPicker(build, clicks, slotName, item, index, x, y, width)
 		drawIcon(name, x, y, 24)
 		local textX, textW = x + 32, width - 32 - buttonW - 8
 		local rowTop = y
-		y = y + ui.wrapped(textX, y + 3, 14, "UI BOLD", colors.text, isEmpty(name) and "Empty socket" or name, textW, 18)
+		y = y + ui.wrapped(textX, y + 3, fontSize.body, "UI BOLD", colors.text, isEmpty(name) and "Empty socket" or name, textW, 18)
 		y = drawLines(option.rune.lines or { }, textX, y + 2, textW, colors.muted)
 		local impact = option.impact
 		if impact == nil and not isEmpty(name) then
-			theme.text(textX, y, 13, "UI", colors.faint, "measuring...")
+			theme.text(textX, y, fontSize.body, "UI", colors.faint, "measuring...")
 			y = y + 18
 		elseif impact and #impact.parts > 0 then
 			local px = textX
 			for _, part in ipairs(impact.parts) do
-				local partW = theme.width(13, "UI BOLD", part.label) + 12
+				local partW = theme.width(fontSize.body, "UI BOLD", part.label) + 12
 				if px + partW > textX + textW then
 					px, y = textX, y + 18
 				end
-				theme.text(px, y, 13, "UI BOLD", part.good and colors.good or colors.bad, part.label)
+				theme.text(px, y, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
 				px = px + partW
 			end
 			y = y + 18
@@ -211,7 +212,7 @@ function runes.draw(build, clicks, slotName, item, x, y, width)
 		state.slotName, state.item, state.open = slotName, item, nil
 	end
 	local count, limit = item.itemSocketCount, socketLimit(item)
-	theme.text(x, y + 9, 12, "UI BOLD", colors.faint, string.format("Sockets (%d of %d)", count, math.max(limit, count)))
+	theme.text(x, y + 9, fontSize.small, "UI BOLD", colors.faint, string.format("Sockets (%d of %d)", count, math.max(limit, count)))
 	local league = trade.league()
 	local leagueW = ui.buttonWidth("League: " .. league) + 18
 	ui.dropdown(clicks, "rune-league", x + width - leagueW, y, "League: ", league, trade.leagueList(), trade.setLeague)
@@ -222,7 +223,7 @@ function runes.draw(build, clicks, slotName, item, x, y, width)
 		local open = state.open == index
 		drawIcon(name, x, y, ICON)
 		local textX, textW = x + ICON + 10, width - ICON - 10
-		y = y + ui.wrapped(textX, y + 5, 15, "UI BOLD", empty and colors.faint or colors.text, empty and "Empty socket" or name, textW, 19)
+		y = y + ui.wrapped(textX, y + 5, fontSize.heading, "UI BOLD", empty and colors.faint or colors.text, empty and "Empty socket" or name, textW, 19)
 		if not empty then
 			y = drawLines(linesOf(build, item, name), textX, y + 4, textW, colors.muted)
 		end
@@ -244,7 +245,7 @@ function runes.draw(build, clicks, slotName, item, x, y, width)
 		ui.button(clicks, x, y, "Add a socket", false, function() addSocket(build, item) end)
 		y = y + 42
 	elseif count == 0 then
-		theme.text(x, y, 13, "UI", colors.faint, "This item can't have sockets.")
+		theme.text(x, y, fontSize.body, "UI", colors.faint, "This item can't have sockets.")
 		y = y + 22
 	end
 	return y + 6

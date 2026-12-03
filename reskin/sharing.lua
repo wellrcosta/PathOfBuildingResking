@@ -8,6 +8,7 @@ local ui = require("reskin.ui")
 local maxroll = require("reskin.maxroll")
 local mobalytics = require("reskin.mobalytics")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local sharing = { }
 
@@ -134,11 +135,11 @@ end
 -- Drawing ------------------------------------------------------------------------------------
 
 local function card(x, y, width, height, title, text)
-	theme.box(x, y, width, height, colors.panel, colors.line, 12)
-	theme.text(x + 22, y + 18, 17, "UI BOLD", colors.text, title)
+	theme.box(x, y, width, height, colors.panel, colors.line, theme.radius.card)
+	theme.text(x + 22, y + 18, fontSize.value, "UI BOLD", colors.text, title)
 	local cy = y + 48
-	for _, line in ipairs(theme.wrap(14, "UI", text, width - 44)) do
-		theme.text(x + 22, cy, 14, "UI", colors.muted, line)
+	for _, line in ipairs(theme.wrap(fontSize.body, "UI", text, width - 44)) do
+		theme.text(x + 22, cy, fontSize.body, "UI", colors.muted, line)
 		cy = cy + 20
 	end
 	return cy + 10
@@ -149,7 +150,7 @@ local function statusLine(info, x, y, width)
 		return y
 	end
 	local color = info.bad and colors.bad or info.good and colors.good or colors.muted
-	ui.fitted(x, y, 14, "UI", color, info.text, width)
+	ui.fitted(x, y, fontSize.body, "UI", color, info.text, width)
 	return y + 26
 end
 
@@ -181,7 +182,7 @@ local function drawImport(build, x, y, width)
 	local cx = x + 22
 	ui.button(clicks, cx, cy, "Paste from clipboard", true, function() pasteInto(build) end)
 	if state.pasted then
-		ui.fitted(cx + ui.buttonWidth("Paste from clipboard") + 14, cy + 8, 13, "UI", colors.faint, state.pasted, width - 260)
+		ui.fitted(cx + ui.buttonWidth("Paste from clipboard") + 14, cy + 8, fontSize.body, "UI", colors.faint, state.pasted, width - 260)
 	end
 	cy = cy + 46
 	if state.maxroll then
@@ -192,7 +193,7 @@ local function drawImport(build, x, y, width)
 		return y + height + GAP
 	end
 	if hasDetail then
-		ui.fitted(cx, cy, 14, "UI", colors.text, importTab.importCodeDetail, width - 44)
+		ui.fitted(cx, cy, fontSize.body, "UI", colors.text, importTab.importCodeDetail, width - 44)
 		cy = cy + 30
 	end
 	if ready then
@@ -213,10 +214,10 @@ local function drawCharacter(build, x, y, width)
 end
 
 local function drawBackBar(viewport)
-	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
+	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, colors.chrome)
 	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
 	local w = ui.button(clicks, viewport.x + 20, viewport.y + 6, "< Back to import / export", false, function() state.classic = false end)
-	theme.text(viewport.x + 36 + w, viewport.y + 14, 13, "UI", colors.muted, "PoB's import screen: character import from your account, and the original code tools.")
+	theme.text(viewport.x + 36 + w, viewport.y + 14, fontSize.body, "UI", colors.muted, "PoB's import screen: character import from your account, and the original code tools.")
 end
 
 function sharing.draw(build, viewport)
@@ -234,7 +235,7 @@ function sharing.draw(build, viewport)
 	SetDrawLayer(1, 1)
 	local width = math.min(viewport.width - PAD * 2, 900)
 	local x, y = viewport.x + PAD, viewport.y + PAD
-	theme.text(x, y, 22, "UI BOLD", colors.text, "Import / Export")
+	theme.text(x, y, fontSize.title, "UI BOLD", colors.text, "Import / Export")
 	y = y + 44
 	y = drawShare(build, x, y, width)
 	y = drawImport(build, x, y, width)

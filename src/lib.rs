@@ -85,7 +85,9 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 39] = [
+const RESKIN_MODULES: [(&str, &str); 41] = [
+    ("reskin.palette", include_str!("../reskin/palette.lua")),
+    ("reskin.metrics", include_str!("../reskin/metrics.lua")),
     ("reskin.theme", include_str!("../reskin/theme.lua")),
     ("reskin.guide", include_str!("../reskin/guide.lua")),
     ("reskin.assumptions", include_str!("../reskin/assumptions.lua")),
@@ -319,8 +321,8 @@ impl LoadingScreen {
         use macroquad::texture::{DrawTextureParams, draw_texture_ex};
         use macroquad::window::{screen_height, screen_width};
 
-        // The reskin's palette (theme.lua: ground, text, faint).
-        clear_background(Color::from_rgba(0x0D, 0x12, 0x26, 255));
+        // The reskin's palette (palette.lua: ground, text, faint).
+        clear_background(Color::from_rgba(0x0D, 0x0F, 0x12, 255));
         let (cx, cy) = (screen_width() / 2.0, screen_height() / 2.0);
         let size = 96.0;
         let params = DrawTextureParams { dest_size: Some(macroquad::math::vec2(size, size)), ..Default::default() };
@@ -329,8 +331,8 @@ impl LoadingScreen {
             let width = measure_text(text, font, font_size, 1.0).width;
             draw_text_ex(text, cx - width / 2.0, y, TextParams { font, font_size, color, ..Default::default() });
         };
-        centered(app.title, cy + 14.0, self.title_font.as_ref(), 34, Color::from_rgba(0xEC, 0xE6, 0xDA, 255));
-        centered("Loading...", cy + 50.0, self.text_font.as_ref(), 20, Color::from_rgba(0x8C, 0x96, 0xB8, 255));
+        centered(app.title, cy + 14.0, self.title_font.as_ref(), 34, Color::from_rgba(0xE6, 0xE8, 0xEB, 255));
+        centered("Loading...", cy + 50.0, self.text_font.as_ref(), 20, Color::from_rgba(0x8B, 0x92, 0x9C, 255));
     }
 
     /// Boot runs on this thread and takes seconds, during which the window would otherwise stay
@@ -782,11 +784,11 @@ mod tests {
             r#"
             local style = require("reskin.style")
             local r, g, b = style.mapGray(0, 0, 0)
-            assert(r and b > r, "black becomes navy")
+            assert(r and b > r, "black becomes graphite")
             local r5, g5, b5 = style.mapGray(0.5, 0.5, 0.5)
             assert(r5 > r and b5 > b, "lighter grays stay lighter")
             local dr, dg, db = style.mapGray(0.85, 0.85, 0.85)
-            assert(dr and math.abs(db - 0x7A / 255) < 1e-6, "dividers get the divider color")
+            assert(dr and math.abs(db - 0x3A / 255) < 1e-6, "dividers get the divider color")
             assert(style.mapGray(1, 1, 1) == nil, "white is untouched")
             assert(style.mapGray(0.8, 0.8, 0.8) == nil, "light grays above the ramp are untouched")
             assert(style.mapGray(1, 0, 0) == nil, "colors are untouched")

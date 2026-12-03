@@ -10,6 +10,7 @@ local sources = require("reskin.sources")
 local poe2 = require("reskin.poe2")
 local focus = require("reskin.focus")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local skills = { }
 
@@ -35,8 +36,8 @@ local ROLE_TAGS = {
 	{ "minions", { "minion" } },
 	{ "movement", { "movement", "travel", "blink" } },
 }
-local SOCKET_COLORS = { R = "FF6B6B", G = "5FD38A", B = "6FA8FF", W = colors.text, A = colors.faint }
-local RARITY_COLORS = { RARE = "FFE04D", UNIQUE = "F0A868", RELIC = "7FE0A8", MAGIC = "9DAEFF" }
+local SOCKET_COLORS = { R = colors.socketR, G = colors.socketG, B = colors.socketB, W = colors.text, A = colors.faint }
+local RARITY_COLORS = { RARE = colors.rarityRare, UNIQUE = colors.rarityUnique, RELIC = colors.rarityRelic, MAGIC = colors.rarityMagic }
 
 local clicks = ui.clicks()
 local state = { }
@@ -365,14 +366,14 @@ local function drawSocketDots(item, x, y)
 end
 
 local function drawSectionTitle(build, section, x, y, width)
-	theme.text(x, y, 14, "UI BOLD", colors.faint, section.title)
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.faint, section.title)
 	local item = section.slot and build.itemsTab.items[section.slot.selItemId]
 	if not item then
 		return y + 24
 	end
-	local titleW = theme.width(14, "UI BOLD", section.title)
+	local titleW = theme.width(fontSize.body, "UI BOLD", section.title)
 	local socketsW = item.sockets and #item.sockets * 20 or 0
-	ui.fitted(x + titleW + 8, y, 14, "UI", RARITY_COLORS[item.rarity] or colors.text, item.title or item.name, width - titleW - socketsW - 20)
+	ui.fitted(x + titleW + 8, y, fontSize.body, "UI", RARITY_COLORS[item.rarity] or colors.text, item.title or item.name, width - titleW - socketsW - 20)
 	drawSocketDots(item, x + width - socketsW, y + 2)
 	return y + 26
 end
@@ -386,15 +387,15 @@ local function drawGroupCard(build, entry, x, y, width)
 	local group = entry.group
 	local selected = build.skillsTab.displayGroup == group
 	local height = 58
-	local fill = selected and colors.tile or clicks:hovered(x, y, width, height) and "1A2443" or colors.panel
-	theme.box(x, y, width, height, fill, selected and colors.accent or colors.line, 10)
+	local fill = selected and colors.tile or clicks:hovered(x, y, width, height) and colors.raised or colors.panel
+	theme.box(x, y, width, height, fill, selected and colors.accent or colors.line, theme.radius.tile)
 	local titleWidth = width - 28
 	if entry.index == build.mainSocketGroup then
-		theme.box(x + width - 62, y + 10, 50, 20, "3A2C0E", colors.accent, 10)
-		theme.text(x + width - 37, y + 12, 12, "UI BOLD", colors.accentText, "Main", "CENTER_X")
+		theme.box(x + width - 62, y + 10, 50, 20, colors.accentFill, colors.accent, theme.radius.control)
+		theme.text(x + width - 37, y + 12, fontSize.small, "UI BOLD", colors.accentText, "Main", "CENTER_X")
 		titleWidth = titleWidth - 60
 	end
-	ui.fitted(x + 14, y + 10, 15, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(group), titleWidth)
+	ui.fitted(x + 14, y + 10, fontSize.heading, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(group), titleWidth)
 	-- One icon per gem (its art; a dot in its color until the art is there): supports smaller.
 	local dx = x + 14
 	for _, gem in ipairs(group.gemList) do
@@ -408,7 +409,7 @@ local function drawGroupCard(build, entry, x, y, width)
 		end
 		dx = dx + size + 5
 	end
-	ui.fitted(dx + 6, y + 33, 13, "UI", colors.muted, groupMeta(build, group), x + width - dx - 20)
+	ui.fitted(dx + 6, y + 33, fontSize.body, "UI", colors.muted, groupMeta(build, group), x + width - dx - 20)
 	clicks:add({ x = x, y = y, w = width, h = height }, function()
 		selectGroup(build, group)
 	end)
@@ -416,13 +417,13 @@ local function drawGroupCard(build, entry, x, y, width)
 end
 
 local function drawList(build, x, y, width, height)
-	theme.rect(x, y, width, height, "131A33")
+	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x + width - 1, y, 1, height, colors.line)
 	local listRect = { x = x, y = y, w = width, h = height }
 	SetViewport(x, y, width, height)
 	clicks:at(x, y, listRect)
 	local cy = 16 - state.scroll
-	theme.text(PAD, cy + 6, 18, "UI BOLD", colors.text, "Skill groups")
+	theme.text(PAD, cy + 6, fontSize.title, "UI BOLD", colors.text, "Skill groups")
 	ui.button(clicks, width - PAD - ui.buttonWidth("New group"), cy, "New group", false, function() newGroup(build) end)
 	cy = cy + 48
 	local sections = poe2.active() and sectionsByRole(build) or sectionsBySlot(build)
@@ -444,16 +445,16 @@ local function drawHeader(build, group, x, y, width)
 	theme.rect(x, y, width, HEADER_HEIGHT, colors.ground)
 	local cx, inner = x + PAD, width - PAD * 2
 	if not group then
-		theme.text(cx, y + 20, 22, "UI DISPLAY", colors.text, "No skill group selected")
-		theme.text(cx, y + 54, 14, "UI", colors.muted, "Pick one on the left, or start a new one.")
+		theme.text(cx, y + 20, fontSize.title, "UI BOLD", colors.text, "No skill group selected")
+		theme.text(cx, y + 54, fontSize.body, "UI", colors.muted, "Pick one on the left, or start a new one.")
 		return
 	end
-	ui.fitted(cx, y + 16, 24, "UI DISPLAY", group.enabled and colors.text or colors.faint, groupTitle(group), inner)
+	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(group):upper(), inner)
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
 	local output = build.calcsTab.mainOutput or { }
 	local subtitle = isMain and (theme.number(output.CombinedDPS or output.TotalDPS or 0) .. " damage per second. This is your main skill.") or groupMeta(build, group)
-	ui.fitted(cx, y + 48, 14, "UI", colors.muted, subtitle, inner)
+	ui.fitted(cx, y + 48, fontSize.body, "UI", colors.muted, subtitle, inner)
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
 		build.mainSocketGroup = index
@@ -501,12 +502,12 @@ local function drawWorth(build, group)
 				focus.outline(nameX, y, x - nameX - 12, nameSpec.height or 20)
 			end
 			if index == 1 then
-				theme.text(x, y - 20, 14, "UI", colors.faint, "Without it")
+				theme.text(x, y - 20, fontSize.body, "UI", colors.faint, "Without it")
 			end
 			local text, color, fraction = worthText(entry, gem, group)
-			theme.text(x, y + 2, 14, "UI BOLD", color, text)
+			theme.text(x, y + 2, fontSize.body, "UI BOLD", color, text)
 			if fraction > 0 then
-				local barX = x + theme.width(14, "UI BOLD", text) + 10
+				local barX = x + theme.width(fontSize.body, "UI BOLD", text) + 10
 				theme.rect(barX, y + 8, 80, 4, colors.track, 2)
 				theme.rect(barX, y + 8, math.max(4, 80 * math.min(1, fraction * 2)), 4, colors.accent, 2)
 			end
@@ -515,10 +516,10 @@ local function drawWorth(build, group)
 end
 
 local function drawBackBar(viewport)
-	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, "131A33")
+	theme.rect(viewport.x, viewport.y, viewport.width, BACK_BAR, colors.chrome)
 	theme.rect(viewport.x, viewport.y + BACK_BAR - 1, viewport.width, 1, colors.line)
 	local w = ui.button(clicks, viewport.x + PAD, viewport.y + 6, "< Back to skill groups", false, function() state.classic = false end)
-	theme.text(viewport.x + PAD + w + 16, viewport.y + 14, 13, "UI", colors.muted, "PoB's full skills screen: skill sets, gem options, sort by DPS.")
+	theme.text(viewport.x + PAD + w + 16, viewport.y + 14, fontSize.body, "UI", colors.muted, "PoB's full skills screen: skill sets, gem options, sort by DPS.")
 end
 
 function skills.draw(build, viewport)

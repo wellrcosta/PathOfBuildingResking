@@ -22,9 +22,10 @@ use crate::ttf::TtfFont;
 pub const FONT_NAMES: [&str; 10] =
     ["FIXED", "VAR", "VAR BOLD", "FONTIN SC", "FONTIN SC ITALIC", "FONTIN", "FONTIN ITALIC", "UI", "UI BOLD", "UI DISPLAY"];
 pub(crate) const TTF_FONTS: [&[u8]; 3] = [
-    include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf"),
-    include_bytes!("../assets/fonts/AtkinsonHyperlegible-Bold.ttf"),
-    include_bytes!("../assets/fonts/AlegreyaSC-Bold.ttf"),
+    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+    // "UI DISPLAY": titles, in the same weight as "UI BOLD".
+    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
 ];
 const FONT_FILES: [&str; 7] = [
     "Bitstream Vera Sans Mono",

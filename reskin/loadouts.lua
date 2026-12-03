@@ -7,6 +7,7 @@
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local colors = theme.colors
+local fontSize = theme.fontSize
 
 local loadouts = { }
 
@@ -109,14 +110,12 @@ function loadouts.drawButton(build, x, y, w, h)
 	state.buttonRect = { x = x, y = y, w = w, h = h }
 	local name, exact = loadouts.current(build)
 	local hovered = clicks:hovered(x, y, w, h)
-	theme.box(x, y, w, h, (hovered or state.open) and colors.track or colors.tile, state.open and colors.accent or "3D4B7A", 6)
+	local style = ui.buttonStyle({ hovered = hovered or state.open })
+	theme.box(x, y, w, h, style.fill, state.open and colors.accent or style.border, theme.radius.control)
 	local label = (exact and "" or "Tree: ") .. name
-	-- The text of PoB's dropdowns beside it (height - 4, "VAR").
-	ui.fitted(x + 4, y + 2, h - 4, "VAR", colors.text, label, w - 30)
-	-- A down triangle, as on the dropdowns next to it.
-	local ax, ay = x + w - 18, y + h / 2 - 3
-	theme.fill(colors.muted)
-	DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
+	-- The text of PoB's dropdowns beside it (capped by controls.lua).
+	ui.fitted(x + 6, y + (h - fontSize.body) / 2, fontSize.body, "UI", colors.text, label, w - 30)
+	ui.chevron(x + w - 14, y + h / 2)
 	clicks:add({ x = x, y = y, w = w, h = h }, function()
 		state.open = not state.open
 		state.scroll = 0
@@ -167,9 +166,9 @@ end
 local function drawPartTags(step, x, y)
 	for _, part in ipairs(PARTS) do
 		local has = step[part.key] ~= nil
-		local w = theme.width(11, "UI", part.label) + 10
-		theme.box(x, y, w, 18, has and "1F3A3A" or colors.ground, has and "2F6F66" or colors.line, 5)
-		theme.text(x + 5, y + 2, 11, "UI", has and colors.good or colors.faint, part.label)
+		local w = theme.width(fontSize.small, "UI", part.label) + 10
+		theme.box(x, y, w, 18, has and colors.goodFill or colors.ground, has and colors.goodBorder or colors.line, theme.radius.control)
+		theme.text(x + 5, y + 2, fontSize.small, "UI", has and colors.good or colors.faint, part.label)
 		x = x + w + 4
 	end
 end
@@ -185,21 +184,21 @@ function loadouts.drawMenu(build)
 	state.scroll = math.max(0, math.min(state.scroll, #steps - rows))
 	local height = 64 + rows * ROW_HEIGHT
 	SetDrawLayer(10, 0)
-	theme.box(x, y, MENU_WIDTH, height, colors.panel, "3D4B7A", 10)
-	theme.text(x + 14, y + 10, 15, "UI BOLD", colors.text, "Loadouts")
-	theme.text(x + 14, y + 32, 12, "UI", colors.faint, "Switches every part that has a set by that name; the rest stays.")
+	theme.box(x, y, MENU_WIDTH, height, colors.panel, colors.control, theme.radius.tile)
+	theme.text(x + 14, y + 10, fontSize.heading, "UI BOLD", colors.text, "Loadouts")
+	theme.text(x + 14, y + 32, fontSize.small, "UI", colors.faint, "Switches every part that has a set by that name; the rest stays.")
 	local ry = y + 54
 	for index = state.scroll + 1, state.scroll + rows do
 		local step = steps[index]
 		local rect = { x = x + 6, y = ry, w = MENU_WIDTH - 12, h = ROW_HEIGHT }
 		local active = step.name == current
 		if active or clicks:hovered(rect.x, rect.y, rect.w, rect.h) then
-			theme.rect(rect.x, rect.y, rect.w, rect.h, active and "3A2C0E" or colors.tile, 6)
+			theme.rect(rect.x, rect.y, rect.w, rect.h, active and colors.accentFill or colors.raised, theme.radius.control)
 		end
 		local tagsW = 196
-		ui.fitted(rect.x + 8, ry + 6, 14, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, step.name, rect.w - tagsW - 20)
+		ui.fitted(rect.x + 8, ry + 6, fontSize.body, active and "UI BOLD" or "UI", active and colors.accentText or colors.text, step.name, rect.w - tagsW - 20)
 		drawPartTags(step, rect.x + rect.w - tagsW, ry + 5)
-		ui.fitted(rect.x + 8, ry + 26, 12, "UI", colors.muted, stepSummary(build, step), rect.w - 20)
+		ui.fitted(rect.x + 8, ry + 26, fontSize.small, "UI", colors.muted, stepSummary(build, step), rect.w - 20)
 		clicks:add(rect, function()
 			loadouts.apply(build, step)
 			state.open = false
@@ -207,7 +206,7 @@ function loadouts.drawMenu(build)
 		ry = ry + ROW_HEIGHT
 	end
 	if #steps > rows then
-		theme.text(x + MENU_WIDTH - 14, y + 10, 12, "UI", colors.faint, string.format("%d-%d of %d, scroll", state.scroll + 1, state.scroll + rows, #steps), "RIGHT_X")
+		theme.text(x + MENU_WIDTH - 14, y + 10, fontSize.small, "UI", colors.faint, string.format("%d-%d of %d, scroll", state.scroll + 1, state.scroll + rows, #steps), "RIGHT_X")
 	end
 	state.menuRect = { x = x, y = y, w = MENU_WIDTH, h = height }
 	SetDrawLayer(5, 0)

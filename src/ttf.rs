@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn ui_font() -> TtfFont {
-        TtfFont::from_bytes(include_bytes!("../assets/fonts/AtkinsonHyperlegible-Regular.ttf")).unwrap()
+        TtfFont::from_bytes(include_bytes!("../assets/fonts/Inter-Regular.ttf")).unwrap()
     }
 
     #[test]
