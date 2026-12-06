@@ -8,6 +8,7 @@ local trade = require("reskin.trade")
 local timeless = require("reskin.timeless")
 local clusterLayout = require("reskin.cluster_layout")
 local trial = require("reskin.trial")
+local minions = require("reskin.minions")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -99,10 +100,7 @@ local function worthOf(build, node)
 	if not ok or not output then
 		return nil
 	end
-	local function loss(key, fallback)
-		return theme.loss(base[key] or (fallback and base[fallback]), output[key] or (fallback and output[fallback]))
-	end
-	return { damage = loss("CombinedDPS", "TotalDPS"), defense = loss("TotalEHP") }
+	return { damage = theme.loss(minions.totalDamage(base), minions.totalDamage(output)), defense = theme.loss(base.TotalEHP, output.TotalEHP) }
 end
 
 local function analyseCluster(build, entry)

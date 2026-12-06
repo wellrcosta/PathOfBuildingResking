@@ -237,7 +237,10 @@ local function wrapListDraw(originalDraw)
 			if handle ~= nil or not rowHeight then
 				return drawImage(handle, left, top, w, h, ...)
 			end
-			if h == rowHeight or (h == 18 and top == 1) then
+			-- Column headers (outline 18 px at top 1, fill 16 px at top 2) only exist with colLabels:
+			-- with 20 px rows, the first row's fill is also 18 px at top 1.
+			local header = self.colLabels
+			if h == rowHeight or (header and h == 18 and top == 1) then
 				outline = color -- a row's (or column header's) outline: dropped
 				return
 			end
@@ -245,7 +248,7 @@ local function wrapListDraw(originalDraw)
 			if h == rowHeight - 2 then
 				fill = rowFill(outline, color[1], color[2], color[3])
 				top, h = top - 1, rowHeight
-			elseif h == 16 and top == 2 then
+			elseif header and h == 16 and top == 2 then
 				fill, top, h = colors.tile, 1, 18
 			else
 				return drawImage(handle, left, top, w, h, ...)

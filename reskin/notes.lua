@@ -378,16 +378,18 @@ local function drawToolbar(build, x, y, width)
 	ui.button(clicks, x + width - editW, y, label, state.editing, function()
 		state.editing = not state.editing
 	end)
-	if not state.editing then
-		local pasteLabel = "Paste a guide"
-		ui.button(clicks, x + width - editW - 8 - ui.buttonWidth(pasteLabel), y, pasteLabel, false, function() pasteGuide(build) end)
-		if state.pasteStatus then
-			theme.text(textX, y + 8, fontSize.body, "UI", colors.accentText, state.pasteStatus)
-			return
-		end
+	if state.editing then
+		return
 	end
-	if not state.editing then
-		theme.text(textX, y + 8, fontSize.body, "UI", colors.muted, "Codes (regexes, build codes) have a Copy button. Links open in your browser.")
+	local pasteLabel = "Paste a guide"
+	local pasteX = x + width - editW - 8 - ui.buttonWidth(pasteLabel)
+	ui.button(clicks, pasteX, y, pasteLabel, false, function() pasteGuide(build) end)
+	-- The hint shrinks (or takes two lines) to stay left of the buttons.
+	local textW = pasteX - 16 - textX
+	if state.pasteStatus then
+		ui.fitted(textX, y + 8, fontSize.body, "UI", colors.accentText, state.pasteStatus, textW, nil, true)
+	else
+		ui.fitted(textX, y + 8, fontSize.body, "UI", colors.muted, "Codes (regexes, build codes) have a Copy button. Links open in your browser.", textW, nil, true)
 	end
 end
 

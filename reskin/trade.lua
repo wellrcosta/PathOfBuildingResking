@@ -8,6 +8,7 @@ local dkjson = require("dkjson")
 local tradeHelpers = require("Classes.TradeHelpers")
 local buySimilar = require("Classes.CompareBuySimilar")
 local trial = require("reskin.trial")
+local minions = require("reskin.minions")
 local jewelPreview = require("reskin.jewel_preview")
 local colors = theme.colors
 local fontSize = theme.fontSize
@@ -66,7 +67,7 @@ local function modSources(item)
 end
 
 local function outputScore(output)
-	return output.CombinedDPS or output.TotalDPS or 0, output.TotalEHP or 0
+	return minions.totalDamage(output), output.TotalEHP or 0
 end
 
 local function cappedElements(output)

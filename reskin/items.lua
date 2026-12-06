@@ -4,6 +4,7 @@
 -- away: they open PoB's own Items screen, with a bar to come back.
 
 local theme = require("reskin.theme")
+local minions = require("reskin.minions")
 local ui = require("reskin.ui")
 local trial = require("reskin.trial")
 local jewelPreview = require("reskin.jewel_preview")
@@ -36,7 +37,7 @@ local RARITY_COLORS = {
 
 -- Stats compared when an item is removed: key, label, how the change is shown.
 local IMPACT_STATS = {
-	{ "CombinedDPS", "Damage", "relative", fallback = "TotalDPS" },
+	{ "CombinedDPS", "Damage", "relative", read = function(o) return minions.totalDamage(o) end },
 	{ "TotalEHP", "Effective hit pool", "relative" },
 	{ "Life", "Life", "relative" },
 	{ "EnergyShield", "Energy shield", "relative" },
@@ -634,23 +635,50 @@ local function requirementsApply(build)
 end
 
 -- Your attributes against the highest requirement of your gear and gems, as PoB's sidebar has it.
-local function drawAttributes(build, x, y, width)
-	local output = build.calcsTab.mainOutput or { }
-	theme.box(x, y, width, 40, colors.panel, colors.line, theme.radius.card)
-	theme.text(x + 14, y + 11, fontSize.heading, "UI BOLD", colors.text, "Attributes")
-	if not requirementsApply(build) then
-		theme.text(x + width - 14, y + 11, fontSize.body, "UI", colors.faint, "Your build ignores attribute requirements", "RIGHT_X")
-	end
-	local cx = x + 120
+local function attributeEntries(output)
+	local entries = { }
 	for _, attribute in ipairs(ATTRIBUTES) do
 		local have = math.floor(theme.finite(output[attribute.key]))
 		local need = math.floor(theme.finite(output["Req" .. attribute.key]))
-		local short = need > have
-		local text = string.format("%s %d", attribute.label, have) .. (need > 0 and string.format(" / %d needed", need) or "")
-		theme.text(cx, y + 11, fontSize.body, "UI", short and colors.bad or colors.muted, text)
-		cx = cx + theme.width(fontSize.body, "UI", text) + 28
+		table.insert(entries, {
+			full = string.format("%s %d", attribute.label, have) .. (need > 0 and string.format(" / %d needed", need) or ""),
+			short = string.format("%s %d", attribute.short, have) .. (need > 0 and string.format(" / %d", need) or ""),
+			color = need > have and colors.bad or colors.muted,
+		})
 	end
-	return y + 40 + 18
+	return entries
+end
+
+local function entriesWidth(entries, field)
+	local total = 0
+	for _, entry in ipairs(entries) do
+		total = total + theme.width(fontSize.body, "UI", entry[field]) + 24
+	end
+	return total
+end
+
+-- Full names ("Strength 171 / 109 needed") beside the title when they fit, else short ones
+-- ("Str 171 / 109"); when even those don't, they go on a second line of the box.
+local function drawAttributes(build, x, y, width)
+	local output = build.calcsTab.mainOutput or { }
+	local entries = attributeEntries(output)
+	local note = not requirementsApply(build) and "Your build ignores attribute requirements"
+	local room = width - 134 - (note and theme.width(fontSize.body, "UI", note) + 20 or 0)
+	local field = entriesWidth(entries, "full") <= room and "full" or "short"
+	local cx, cy, height = x + 120, y + 11, 40
+	if entriesWidth(entries, field) > room then
+		cx, cy, height = x + 14, y + 36, 62
+	end
+	theme.box(x, y, width, height, colors.panel, colors.line, theme.radius.card)
+	theme.text(x + 14, y + 11, fontSize.heading, "UI BOLD", colors.text, "Attributes")
+	if note then
+		theme.text(x + width - 14, y + 11, fontSize.body, "UI", colors.faint, ui.fit(fontSize.body, "UI", note, width - 134), "RIGHT_X")
+	end
+	for _, entry in ipairs(entries) do
+		theme.text(cx, cy, fontSize.body, "UI", entry.color, entry[field])
+		cx = cx + theme.width(fontSize.body, "UI", entry[field]) + 24
+	end
+	return y + height + 18
 end
 
 -- Toolbar ----------------------------------------------------------------------------------
@@ -699,20 +727,26 @@ local function drawToolbar(itemsTab, x, y, width)
 		theme.fill(colors.muted)
 		DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
 	end
-	local rx = x + width
 	local tools = {
 		{ "All your items (" .. state.itemCount .. ")", openClassic },
 		{ "Create a rare", function() itemsTab:CraftItem(); openEditor() end },
 		{ "Browse uniques", openClassic },
 		{ "Paste an item  Ctrl+V", function() items.paste(itemsTab) end, primary = true },
 	}
+	-- Tools sit right-aligned beside the set button; those that don't fit wrap onto rows below.
+	local rowY, rowLeft, rx = y, x + setW + 16, x + width
 	for _, tool in ipairs(tools) do
 		local w = ui.buttonWidth(tool[1])
+		if rx - w < rowLeft and rx < x + width then
+			rowY, rowLeft, rx = rowY + 40, x, x + width
+		elseif rx - w < rowLeft then
+			rowY, rowLeft = rowY + 40, x
+		end
 		rx = rx - w
-		toolbarButton(rx, y, tool[1], tool.primary, tool[2])
+		toolbarButton(rx, rowY, tool[1], tool.primary, tool[2])
 		rx = rx - 8
 	end
-	return y + 48
+	return rowY + 48
 end
 
 -- Ctrl+V: the item (from the game or the trade site) is read the way PoB reads a paste, then
@@ -753,8 +787,8 @@ end
 -- some setups (EHP, damage): those are named rather than turned into a percentage.
 local function impactLine(stat, base, output)
 	local key = stat[1]
-	local rawBefore = base[key] or (stat.fallback and base[stat.fallback])
-	local rawAfter = output[key] or (stat.fallback and output[stat.fallback])
+	local rawBefore = stat.read and stat.read(base) or base[key]
+	local rawAfter = stat.read and stat.read(output) or output[key]
 	local beforeInfinite, afterInfinite = rawBefore == math.huge, rawAfter == math.huge
 	if beforeInfinite ~= afterInfinite then
 		return { label = stat[2], text = afterInfinite and "becomes infinite" or "no longer infinite", bad = beforeInfinite }
@@ -966,14 +1000,17 @@ local function swapImpact(build, slot, item)
 		cache.values[item.id] = false
 		return false
 	end
-	local function ratio(key, fallback)
-		local before = theme.finite(base[key] or (fallback and base[fallback]))
-		local after = theme.finite(output[key] or (fallback and output[fallback]))
+	-- read: an output key, or a function of the output.
+	local function ratio(read)
+		local function value(o)
+			return theme.finite(type(read) == "function" and read(o) or o[read])
+		end
+		local before, after = value(base), value(output)
 		return before > 0 and after / before or 1
 	end
 	cache.values[item.id] = {
 		parts = trial.compare(base, output),
-		score = ratio("CombinedDPS", "TotalDPS") + ratio("TotalEHP") - 2,
+		score = ratio(minions.totalDamage) + ratio("TotalEHP") - 2,
 	}
 	return cache.values[item.id]
 end

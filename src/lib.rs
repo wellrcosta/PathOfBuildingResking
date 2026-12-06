@@ -31,10 +31,18 @@ const PRELUDE: &str = include_str!("prelude.lua");
 const SHARED: &str = include_str!("shared.lua");
 
 pub fn window_conf(app: &App) -> Conf {
+    // Dev aid: POB_WINDOW=1280x720 opens the window at that size, to check small screens.
+    let (window_width, window_height) = std::env::var("POB_WINDOW")
+        .ok()
+        .and_then(|size| {
+            let (w, h) = size.split_once('x')?;
+            Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
+        })
+        .unwrap_or((1600, 900));
     Conf {
         window_title: app.title.to_string(),
-        window_width: 1600,
-        window_height: 900,
+        window_width,
+        window_height,
         window_resizable: true,
         high_dpi: true,
         icon: window_icon(app.icon),
@@ -85,7 +93,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 41] = [
+const RESKIN_MODULES: [(&str, &str); 43] = [
     ("reskin.palette", include_str!("../reskin/palette.lua")),
     ("reskin.metrics", include_str!("../reskin/metrics.lua")),
     ("reskin.theme", include_str!("../reskin/theme.lua")),
@@ -114,6 +122,8 @@ const RESKIN_MODULES: [(&str, &str); 41] = [
     ("reskin.sharing", include_str!("../reskin/sharing.lua")),
     ("reskin.poe2", include_str!("../reskin/poe2.lua")),
     ("reskin.mainskill", include_str!("../reskin/mainskill.lua")),
+    ("reskin.minions", include_str!("../reskin/minions.lua")),
+    ("reskin.spectre_library", include_str!("../reskin/spectre_library.lua")),
     ("reskin.loadouts", include_str!("../reskin/loadouts.lua")),
     ("reskin.buildlist", include_str!("../reskin/buildlist.lua")),
     ("reskin.focus", include_str!("../reskin/focus.lua")),

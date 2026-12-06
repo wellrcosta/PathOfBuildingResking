@@ -134,15 +134,19 @@ end
 
 -- Drawing ------------------------------------------------------------------------------------
 
+-- `height` counts one line of description; a narrow card grows for each extra line.
+-- Returns where the content starts and the card's real height.
 local function card(x, y, width, height, title, text)
+	local lines = theme.wrap(fontSize.body, "UI", text, width - 44)
+	height = height + math.max(0, #lines - 1) * 20
 	theme.box(x, y, width, height, colors.panel, colors.line, theme.radius.card)
 	theme.text(x + 22, y + 18, fontSize.value, "UI BOLD", colors.text, title)
 	local cy = y + 48
-	for _, line in ipairs(theme.wrap(fontSize.body, "UI", text, width - 44)) do
+	for _, line in ipairs(lines) do
 		theme.text(x + 22, cy, fontSize.body, "UI", colors.muted, line)
 		cy = cy + 20
 	end
-	return cy + 10
+	return cy + 10, height
 end
 
 local function statusLine(info, x, y, width)
@@ -154,22 +158,41 @@ local function statusLine(info, x, y, width)
 	return y + 26
 end
 
-local function drawShare(build, x, y, width)
-	local height = state.share and 170 or 144
-	local cy = card(x, y, width, height, "Share this build", "A build code holds the whole build: tree, items, skills and settings. Paste it in PoB, or share a link that opens it in PoB or in the browser.")
-	local cx = x + 22
-	cx = cx + ui.button(clicks, cx, cy, "Copy build code", true, function()
-		Copy(buildCode(build))
-		state.share = { text = "Build code copied.", good = true }
-	end) + 8
-	for _, site in ipairs(exportSites()) do
-		local label = "Link on " .. site.label
-		if cx + ui.buttonWidth(label) > x + width - 22 then
-			break
+-- Share buttons in rows that fit `width`: { label, x offset, row } each, and the row count.
+local function shareLayout(labels, width)
+	local placed, cx, row = { }, 0, 0
+	for _, label in ipairs(labels) do
+		local w = ui.buttonWidth(label)
+		if cx > 0 and cx + w > width then
+			cx, row = 0, row + 1
 		end
-		cx = cx + ui.button(clicks, cx, cy, label, false, function() shareOn(build, site) end) + 8
+		table.insert(placed, { label = label, x = cx, row = row })
+		cx = cx + w + 8
 	end
-	statusLine(state.share, x + 22, cy + 46, width - 44)
+	return placed, row + 1
+end
+
+local SHARE_ROW_H = 38
+
+local function drawShare(build, x, y, width)
+	local sites = exportSites()
+	local labels = { "Copy build code" }
+	for _, site in ipairs(sites) do
+		table.insert(labels, "Link on " .. site.label)
+	end
+	local placed, rows = shareLayout(labels, width - 44)
+	local height = (state.share and 170 or 144) + (rows - 1) * SHARE_ROW_H
+	local cy
+	cy, height = card(x, y, width, height, "Share this build", "A build code holds the whole build: tree, items, skills and settings. Paste it in PoB, or share a link that opens it in PoB or in the browser.")
+	for index, button in ipairs(placed) do
+		local site = sites[index - 1]
+		local onClick = site and function() shareOn(build, site) end or function()
+			Copy(buildCode(build))
+			state.share = { text = "Build code copied.", good = true }
+		end
+		ui.button(clicks, x + 22 + button.x, cy + button.row * SHARE_ROW_H, button.label, not site, onClick)
+	end
+	statusLine(state.share, x + 22, cy + (rows - 1) * SHARE_ROW_H + 46, width - 44)
 	return y + height + GAP
 end
 
@@ -178,7 +201,8 @@ local function drawImport(build, x, y, width)
 	local ready = importTab.importCodeValid or importTab.importCodeSite
 	local hasDetail = importTab.importCodeDetail and importTab.importCodeDetail ~= ""
 	local height = state.maxroll and (144 + 76) or (144 + (hasDetail and 30 or 0) + (ready and 46 or 0))
-	local cy = card(x, y, width, height, "Bring a build in", "Copy a build code or a link (pobb.in, poe.ninja, a Maxroll or Mobalytics guide...), then paste it here and choose where it goes.")
+	local cy
+	cy, height = card(x, y, width, height, "Bring a build in", "Copy a build code or a link (pobb.in, poe.ninja, a Maxroll or Mobalytics guide...), then paste it here and choose where it goes.")
 	local cx = x + 22
 	ui.button(clicks, cx, cy, "Paste from clipboard", true, function() pasteInto(build) end)
 	if state.pasted then
@@ -208,7 +232,8 @@ end
 
 local function drawCharacter(build, x, y, width)
 	local height = 140
-	local cy = card(x, y, width, height, "Import a character from your account", "Brings in the passive tree, items and skills of one of your characters. Uses PoB's own import, with your account and league.")
+	local cy
+	cy, height = card(x, y, width, height, "Import a character from your account", "Brings in the passive tree, items and skills of one of your characters. Uses PoB's own import, with your account and league.")
 	ui.button(clicks, x + 22, cy, "Open character import", false, function() state.classic = true end)
 	return y + height + GAP
 end

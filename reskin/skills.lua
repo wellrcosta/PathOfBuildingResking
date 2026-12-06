@@ -9,6 +9,7 @@ local art = require("reskin.art")
 local sources = require("reskin.sources")
 local poe2 = require("reskin.poe2")
 local focus = require("reskin.focus")
+local minions = require("reskin.minions")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -160,12 +161,52 @@ local function roleOf(build, index, group)
 	return group.includeInFullDPS and "damage" or "other"
 end
 
-local function groupTitle(group)
+local function minionNames(build, group)
+	local names = { }
+	for _, entry in ipairs(minions.ofGroup(build, group)) do
+		if entry.minionName then
+			table.insert(names, entry.minionName)
+		end
+	end
+	return names
+end
+
+-- Minion groups are named after their minions too: two "Raise Spectre" groups differ by
+-- the spectre each one raises.
+local function groupTitle(build, group)
 	if group.label and group.label ~= "" then
 		return group.label
 	end
 	local names = activeNames(group)
-	return #names > 0 and table.concat(names, ", ") or "Empty group"
+	if #names == 0 then
+		return "Empty group"
+	end
+	local title = table.concat(names, ", ")
+	local raised = minionNames(build, group)
+	return #raised > 0 and title .. ": " .. table.concat(raised, ", ") or title
+end
+
+-- "x12 · 2,569 DPS", or what a support group is worth.
+local function minionSummary(build, group)
+	local entry = minions.ofGroup(build, group)[1]
+	if not entry then
+		return nil
+	end
+	local parts = { }
+	if entry.hits > 1 then
+		table.insert(parts, string.format("x%d, %d hits each", entry.spectres, entry.hits))
+	elseif entry.count > 1 then
+		table.insert(parts, "x" .. entry.count)
+	end
+	if entry.measured and (entry.counted or entry.index == build.mainSocketGroup) then
+		table.insert(parts, theme.number(entry.dps * entry.count) .. " DPS")
+	elseif entry.worth and math.max(entry.worth.damage, entry.worth.defense) >= 0.005 then
+		local isDamage = entry.worth.damage >= entry.worth.defense
+		table.insert(parts, string.format("support, -%d%% %s without", math.floor((isDamage and entry.worth.damage or entry.worth.defense) * 100 + 0.5), isDamage and "dmg" or "def"))
+	elseif not entry.counted then
+		table.insert(parts, "support")
+	end
+	return #parts > 0 and table.concat(parts, " · ") or nil
 end
 
 local function sourceText(build, group)
@@ -193,6 +234,10 @@ local function groupMeta(build, group)
 		end
 	end
 	local parts = { }
+	local summary = minionSummary(build, group)
+	if summary then
+		table.insert(parts, summary)
+	end
 	local source = sourceText(build, group)
 	if source then
 		table.insert(parts, source)
@@ -244,10 +289,12 @@ local function sectionsBySlot(build)
 		bySlot[key] = bySlot[key] or { }
 		table.insert(bySlot[key], { index = index, group = group })
 	end
-	local sections = { }
+	local activeSet = itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
+	local sections, swapSections = { }, { }
 	for _, slot in ipairs(itemsTab.orderedSlots) do
 		if bySlot[slot.slotName] then
-			table.insert(sections, { title = slot.label or slot.slotName, slot = slot, entries = bySlot[slot.slotName] })
+			local section = { title = slot.label or slot.slotName, slot = slot, entries = bySlot[slot.slotName] }
+			table.insert(slot.weaponSet and slot.weaponSet ~= activeSet and swapSections or sections, section)
 		end
 	end
 	if bySlot.granted then
@@ -255,6 +302,15 @@ local function sectionsBySlot(build)
 	end
 	if bySlot.none then
 		table.insert(sections, { title = "Not socketed in an item", entries = bySlot.none })
+	end
+	-- Spare gems in the weapons not in use: PoB ignores them, so they stay out of the way.
+	if #swapSections > 0 then
+		table.insert(sections, { title = "Weapon swap (not in use)", toggle = "swapOpen", entries = { } })
+		if state.swapOpen then
+			for _, section in ipairs(swapSections) do
+				table.insert(sections, section)
+			end
+		end
 	end
 	return sections
 end
@@ -287,7 +343,7 @@ end
 -- rebuild afterwards puts every shared calculation state back the way PoB keeps it.
 
 local function readTotals(output)
-	return { damage = output.CombinedDPS or output.TotalDPS, defense = output.TotalEHP }
+	return { damage = minions.totalDamage(output), defense = output.TotalEHP }
 end
 
 local function worthEntry(build, group)
@@ -365,7 +421,45 @@ local function drawSocketDots(item, x, y)
 	end
 end
 
+-- A section that opens and closes the ones after it: "Weapon swap (not in use)".
+local function drawToggleTitle(section, x, y, width)
+	local open = state[section.toggle]
+	theme.text(x, y, fontSize.body, "UI BOLD", colors.faint, section.title)
+	theme.text(x + width, y, fontSize.body, "UI", colors.accentText, open and "Hide" or "Show", "RIGHT_X")
+	clicks:add({ x = x, y = y - 4, w = width, h = 26 }, function()
+		state[section.toggle] = not open
+	end)
+	return y + 26
+end
+
+-- Gems switched on: spare gems kept off (situational ones) don't take a socket.
+local function gemCount(section)
+	local count = 0
+	for _, entry in ipairs(section.entries) do
+		if entry.group.enabled then
+			for _, gem in ipairs(entry.group.gemList) do
+				count = count + (gem.enabled ~= false and 1 or 0)
+			end
+		end
+	end
+	return count
+end
+
+-- More gems than the item has sockets: guides do it on purpose (one group for every spectre
+-- under The Dark Monarch, so PoB counts them), but they can't all be socketed there in game.
+local function drawOverflow(item, section, x, y, width)
+	local gems, sockets = gemCount(section), #(item.sockets or { })
+	if sockets == 0 or gems <= sockets then
+		return y
+	end
+	local text = string.format("%d gems on, %d sockets: not all fit in this item in game. PoB still counts every one; guides do this so PoB counts minions it can't place.", gems, sockets)
+	return y + ui.wrapped(x, y, fontSize.small, "UI", colors.warn, text, width) + 8
+end
+
 local function drawSectionTitle(build, section, x, y, width)
+	if section.toggle then
+		return drawToggleTitle(section, x, y, width)
+	end
 	theme.text(x, y, fontSize.body, "UI BOLD", colors.faint, section.title)
 	local item = section.slot and build.itemsTab.items[section.slot.selItemId]
 	if not item then
@@ -375,7 +469,7 @@ local function drawSectionTitle(build, section, x, y, width)
 	local socketsW = item.sockets and #item.sockets * 20 or 0
 	ui.fitted(x + titleW + 8, y, fontSize.body, "UI", RARITY_COLORS[item.rarity] or colors.text, item.title or item.name, width - titleW - socketsW - 20)
 	drawSocketDots(item, x + width - socketsW, y + 2)
-	return y + 26
+	return drawOverflow(item, section, x, y + 26, width)
 end
 
 local function gemColor(gem)
@@ -395,10 +489,18 @@ local function drawGroupCard(build, entry, x, y, width)
 		theme.text(x + width - 37, y + 12, fontSize.small, "UI BOLD", colors.accentText, "Main", "CENTER_X")
 		titleWidth = titleWidth - 60
 	end
-	ui.fitted(x + 14, y + 10, fontSize.heading, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(group), titleWidth)
+	ui.fitted(x + 14, y + 10, fontSize.heading, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(build, group), titleWidth)
 	-- One icon per gem (its art; a dot in its color until the art is there): supports smaller.
+	-- At most about half the card: the rest is for the group's summary, kept on one line.
 	local dx = x + 14
-	for _, gem in ipairs(group.gemList) do
+	local iconsEnd = x + 14 + math.floor(width * 0.45)
+	for index, gem in ipairs(group.gemList) do
+		if dx + 20 > iconsEnd and index < #group.gemList then
+			local more = "+" .. (#group.gemList - index + 1)
+			theme.text(dx, y + 33, fontSize.small, "UI", colors.faint, more)
+			dx = dx + theme.width(fontSize.small, "UI", more)
+			break
+		end
 		local support = isSupport(gem)
 		local image = art.gem(gem.gemData and gem.gemData.name or gem.nameSpec)
 		local size = image and (support and 16 or 20) or (support and 8 or 12)
@@ -441,6 +543,15 @@ end
 
 -- Editor ------------------------------------------------------------------------------------
 
+-- The main skill's damage; a minion skill's is its minion's, times how many the gem raises.
+local function mainSkillDamage(build)
+	local output = build.calcsTab.mainOutput or { }
+	local own = output.CombinedDPS or output.TotalDPS or 0
+	local minion = type(output.Minion) == "table" and (output.Minion.CombinedDPS or output.Minion.TotalDPS) or 0
+	local entry = minions.mainEntry(build)
+	return math.max(own, minion * (entry and entry.count or 1))
+end
+
 local function drawHeader(build, group, x, y, width)
 	theme.rect(x, y, width, HEADER_HEIGHT, colors.ground)
 	local cx, inner = x + PAD, width - PAD * 2
@@ -449,11 +560,10 @@ local function drawHeader(build, group, x, y, width)
 		theme.text(cx, y + 54, fontSize.body, "UI", colors.muted, "Pick one on the left, or start a new one.")
 		return
 	end
-	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(group):upper(), inner)
+	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(build, group):upper(), inner)
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
-	local output = build.calcsTab.mainOutput or { }
-	local subtitle = isMain and (theme.number(output.CombinedDPS or output.TotalDPS or 0) .. " damage per second. This is your main skill.") or groupMeta(build, group)
+	local subtitle = isMain and (theme.number(mainSkillDamage(build)) .. " damage per second. This is your main skill.") or groupMeta(build, group)
 	ui.fitted(cx, y + 48, fontSize.body, "UI", colors.muted, subtitle, inner)
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
@@ -463,8 +573,12 @@ local function drawHeader(build, group, x, y, width)
 	if not group.source then
 		bx = bx + ui.button(clicks, bx, y + 72, "Delete group", false, function() deleteGroup(build, group) end) + 8
 	end
+	-- Right-aligned; a shorter label when the long one would cover the buttons on the left.
 	local full = "PoB's full screen (skill sets, gem options)"
-	ui.button(clicks, cx + inner - ui.buttonWidth(full), y + 72, full, false, function() state.classic = true end)
+	if cx + inner - ui.buttonWidth(full) < bx then
+		full = "PoB's full screen"
+	end
+	ui.button(clicks, math.max(bx, cx + inner - ui.buttonWidth(full)), y + 72, full, false, function() state.classic = true end)
 end
 
 -- The worth column sits right of the widest gem row: rows differ (only skill gems have a
@@ -522,6 +636,390 @@ local function drawBackBar(viewport)
 	theme.text(viewport.x + PAD + w + 16, viewport.y + 14, fontSize.body, "UI", colors.muted, "PoB's full skills screen: skill sets, gem options, sort by DPS.")
 end
 
+-- Minions ------------------------------------------------------------------------------------
+-- Under PoB's editor, for a group that raises minions: which minion and which of its skills,
+-- how many, what they deal, and what is off (more than the limit, no spectre chosen, a
+-- better skill, a support group PoB sees no effect from), each with the fix one click away.
+
+local MINION_TILE_H = 64
+local MINION_MAX_WIDTH = 980
+
+local CALLOUT_STYLES = {
+	warn = { fill = colors.warnFill, border = colors.warnBorder, text = colors.warnText },
+	info = { fill = colors.infoFill, border = colors.infoBorder, text = colors.info },
+}
+
+local function indexOf(list, value)
+	for index, item in ipairs(list) do
+		if item == value then
+			return index
+		end
+	end
+end
+
+-- Dropdown options are matched by text: repeated names get a number.
+local function uniqueLabels(names)
+	local seen, labels = { }, { }
+	for index, name in ipairs(names) do
+		seen[name] = (seen[name] or 0) + 1
+		labels[index] = seen[name] > 1 and string.format("%s (%d)", name, seen[name]) or name
+	end
+	return labels
+end
+
+local function isCounted(build, entry)
+	return entry.counted or entry.index == build.mainSocketGroup
+end
+
+-- The skill with the most damage, once every option is measured.
+local function bestSkill(entry)
+	if not entry.skillDps then
+		return nil
+	end
+	local best
+	for index = 1, #entry.skillNames do
+		local dps = entry.skillDps[index]
+		if dps == nil then
+			return nil
+		end
+		if not best or dps > entry.skillDps[best] then
+			best = index
+		end
+	end
+	return best
+end
+
+local function gearChoice(build, entry, x, y, id)
+	local itemsTab = build.itemsTab
+	local names, ids = { }, { }
+	for _, setId in ipairs(itemsTab.itemSetOrderList) do
+		table.insert(names, itemsTab.itemSets[setId].title or "Default Item Set")
+		table.insert(ids, setId)
+	end
+	local labels = uniqueLabels(names)
+	local current = labels[indexOf(ids, entry.gem.skillMinionItemSet) or 1]
+	return ui.dropdown(clicks, id .. "-gear", x, y, "Gear: ", current, labels, function(label)
+		minions.setItemSet(build, entry, ids[indexOf(labels, label)])
+	end)
+end
+
+local function minionChoice(build, entry, x, y, id)
+	if entry.hasItemSet then
+		return gearChoice(build, entry, x, y, id)
+	end
+	if #entry.minionIds < 2 then
+		local text = theme.esc("muted") .. "Minion: " .. theme.esc("text") .. (entry.minionName or "none chosen")
+		theme.text(x, y + 8, fontSize.body, "UI", colors.text, text)
+		return theme.width(fontSize.body, "UI", text)
+	end
+	local names = { }
+	for index, minionId in ipairs(entry.minionIds) do
+		local data = build.data.minions[minionId]
+		names[index] = data and data.name or minionId
+	end
+	local labels = uniqueLabels(names)
+	local current = labels[indexOf(entry.minionIds, entry.minionId) or 1]
+	return ui.dropdown(clicks, id .. "-minion", x, y, "Minion: ", current, labels, function(label)
+		minions.setMinion(build, entry, entry.minionIds[indexOf(labels, label)])
+	end)
+end
+
+local function skillChoice(build, entry, x, y, id)
+	local names = { }
+	for index, name in ipairs(entry.skillNames) do
+		local dps = entry.skillDps and entry.skillDps[index]
+		names[index] = dps and dps > 0 and string.format("%s · %s DPS", name, theme.number(dps)) or name
+	end
+	local labels = uniqueLabels(names)
+	return ui.dropdown(clicks, id .. "-skill", x, y, "Its skill: ", labels[entry.skillIndex] or labels[1], labels, function(label)
+		minions.setSkill(build, entry, indexOf(labels, label))
+	end)
+end
+
+local function drawMinionControls(build, entry, x, y)
+	local id = "minion-" .. entry.index .. "-" .. entry.position
+	local dx = x + minionChoice(build, entry, x, y, id) + 8
+	if entry.library then
+		dx = dx + ui.button(clicks, dx, y, "Manage " .. entry.library .. "s", false, function() minions.openLibrary(build, entry) end) + 8
+	end
+	if #entry.skillNames > 1 then
+		skillChoice(build, entry, dx + 8, y, id)
+	end
+	return y + theme.metrics.button
+end
+
+local function worthLabel(entry)
+	if not entry.worth then
+		return "..."
+	end
+	local damage, defense = entry.worth.damage, entry.worth.defense
+	if math.max(damage, defense) < 0.005 then
+		return "no change"
+	end
+	local isDamage = damage >= defense
+	return string.format("-%d%% %s", math.floor((isDamage and damage or defense) * 100 + 0.5), isDamage and "damage" or "defense")
+end
+
+local function minionTiles(build, entry)
+	local counted = isCounted(build, entry)
+	local measuring = not entry.measured
+	local each = entry.hits > 1 and "damage per second, one hit" or "damage per second, each"
+	local tiles = {
+		{ value = measuring and "..." or theme.number(entry.dps), label = counted and each or "one deals (not in your total)" },
+		{ value = "x" .. entry.spectres, label = counted and "counted in your total" or "raised" },
+	}
+	if entry.hits > 1 then
+		table.insert(tiles, { value = "x" .. entry.hits, label = "hits on the target, each" })
+	end
+	if counted then
+		table.insert(tiles, { value = measuring and "..." or theme.number(entry.dps * entry.count), label = "damage per second, all of them" })
+	else
+		table.insert(tiles, { value = worthLabel(entry), label = "the build without this group" })
+	end
+	if entry.limit then
+		local over = entry.used > entry.limit
+		table.insert(tiles, { value = entry.used .. " / " .. entry.limit, label = minions.limitName(entry.limitKey) .. " counted / allowed", color = over and colors.warn })
+	elseif entry.life then
+		table.insert(tiles, { value = theme.number(entry.life), label = "life, each" })
+	end
+	return tiles
+end
+
+local function drawMinionTiles(tiles, x, y, w)
+	local gap = 10
+	local tileW = (w - gap * (#tiles - 1)) / #tiles
+	for index, tile in ipairs(tiles) do
+		local tx = x + (index - 1) * (tileW + gap)
+		theme.box(tx, y, tileW, MINION_TILE_H, colors.well, colors.line, theme.radius.tile)
+		theme.text(tx + 14, y + 12, fontSize.title, "UI BOLD", tile.color or colors.text, tile.value)
+		ui.fitted(tx + 14, y + 40, fontSize.small, "UI", colors.muted, tile.label, tileW - 28)
+	end
+	return y + MINION_TILE_H
+end
+
+local function countAction(build, entry)
+	local fitting = minions.fittingSpectres(entry)
+	if fitting == entry.spectres then
+		return nil
+	end
+	return { label = "Set to " .. fitting, onClick = function() minions.setSpectres(build, entry, fitting) end }
+end
+
+-- Why one minion hits one target more than once: every projectile of a mortar or a spiral
+-- nova, and Returning Projectiles hitting again on the way back.
+local function hitsReason(entry)
+	local skill = entry.skillNames[entry.skillIndex] or "Its skill"
+	local back = "Returning Projectiles hits again on the way back (the return deals less damage, so this is the most it can be)"
+	if entry.overlaps and entry.returns then
+		return string.format("%s fires %d projectiles that can all hit one target, and %s", skill, entry.projectiles, (back:gsub("^R", "r")))
+	elseif entry.overlaps then
+		return string.format("%s fires %d projectiles that can all hit one target", skill, entry.projectiles)
+	end
+	return string.format("%s: %s", skill, back)
+end
+
+-- PoB's damage is one hit; builds count the others in the gem's count.
+local function hitsCallout(build, entry)
+	if entry.maxHits < 2 or not isCounted(build, entry) then
+		return nil
+	end
+	local reason = hitsReason(entry)
+	if entry.hits > 1 then
+		return { kind = "info", text = string.format(
+			"%s. PoB calculates one hit, so the count is %d minions x %d hits = %d. Against small or moving targets fewer land.",
+			reason, entry.spectres, entry.hits, entry.count),
+			action = { label = "Count one hit", onClick = function() minions.setHits(build, entry, 1) end } }
+	end
+	local action = minions.canCountAllHits(entry)
+		and { label = "Count all " .. entry.maxHits .. " hits", onClick = function() minions.setHits(build, entry, entry.maxHits) end }
+	return { kind = "info", action = action or nil, text = string.format(
+		"%s. PoB calculates one hit; builds count the rest by setting the count to minions x %d hits.",
+		reason, entry.maxHits) }
+end
+
+local function limitCallout(build, entry)
+	if not entry.limit then
+		return nil
+	end
+	local name = minions.limitName(entry.limitKey)
+	if entry.used > entry.limit then
+		return { kind = "warn", action = countAction(build, entry), text = string.format(
+			"%d %s counted, but you can have %d (gear, passives and ascendancy included). PoB counts all %d, so the total is too high.",
+			entry.used, name, entry.limit, entry.used) }
+	end
+	if entry.used < entry.limit and isCounted(build, entry) then
+		return { kind = "info", action = countAction(build, entry), text = string.format(
+			"You can have %d %s and the build counts %d. If you raise more, set how many so the total includes them.",
+			entry.limit, name, entry.used) }
+	end
+end
+
+local function skillCallout(build, entry)
+	local best = isCounted(build, entry) and bestSkill(entry)
+	local current = entry.skillDps and entry.skillDps[entry.skillIndex]
+	if not best or best == entry.skillIndex or not current or entry.skillDps[best] <= current * 1.05 then
+		return nil
+	end
+	return { kind = "info", text = string.format("%s deals more than %s: %s against %s damage per second each.",
+			entry.skillNames[best], entry.skillNames[entry.skillIndex], theme.number(entry.skillDps[best]), theme.number(current)),
+		action = { label = "Use " .. entry.skillNames[best], onClick = function() minions.setSkill(build, entry, best) end } }
+end
+
+-- Buffs PoB applies from the minion, and buff-like skills it ignores (the real build is
+-- stronger than the numbers by those).
+local function buffsCallout(entry)
+	if #entry.ignoredBuffs == 0 then
+		return nil
+	end
+	local given = #entry.buffs > 0 and "PoB applies " .. table.concat(entry.buffs, ", ") .. ". " or ""
+	return { kind = "info", text = string.format("%sNot calculated by PoB: %s. What it gives isn't in your numbers.",
+		given, table.concat(entry.ignoredBuffs, ", ")) }
+end
+
+-- A support group whose minions attack too: their damage is real but left out of the total.
+-- Once per group, on its first minion's card.
+local function uncountedCallout(build, entry)
+	local group = minions.ofGroup(build, entry.group)
+	local damage = group[1] == entry and not isCounted(build, entry) and minions.groupDamage(group)
+	local base = minions.baseDamage(build)
+	if not damage or base <= 0 or damage < base * 0.01 then
+		return nil
+	end
+	return { kind = "info", text = string.format(
+		"This group's minions attack too: %s DPS together (+%d%%), not in your total because Include in Full DPS is off. In game they deal it.",
+		theme.number(damage), math.floor(damage / base * 100 + 0.5)),
+		action = { label = "Count their damage", onClick = function() minions.setCounted(build, entry, true) end } }
+end
+
+-- Guides put one Raise Spectre gem per spectre in a group, each counting one; usually only
+-- one has the right spectre chosen. One gem counting them all is what PoB needs.
+local function mergeCallout(build, entry)
+	local gems, spectres = minions.mergeable(entry)
+	if #gems == 0 then
+		return nil
+	end
+	local total = entry.spectres + spectres
+	return { kind = "info", text = string.format(
+		"%d more %s gems are on in this group, %d minions together. If they all raise %s in game, count them here: this gem x%d, the others off.",
+		#gems, entry.skillName, spectres, entry.minionName or "this minion", total),
+		action = { label = "Use only this one (x" .. total .. ")", onClick = function() minions.mergeInto(build, entry) end } }
+end
+
+local function minionCallouts(build, entry)
+	local list = { }
+	local merge = mergeCallout(build, entry)
+	if merge then
+		table.insert(list, merge)
+	end
+	local uncounted = uncountedCallout(build, entry)
+	if uncounted then
+		table.insert(list, uncounted)
+	end
+	if entry.library and not entry.minionName then
+		table.insert(list, { kind = "warn", text = string.format("No %s chosen. Add the ones you use to the build's list, then pick one here.", entry.library),
+			action = { label = "Manage " .. entry.library .. "s", onClick = function() minions.openLibrary(build, entry) end } })
+	end
+	local limit = limitCallout(build, entry)
+	if limit then
+		table.insert(list, limit)
+	end
+	local hits = hitsCallout(build, entry)
+	if hits then
+		table.insert(list, hits)
+	end
+	local skill = skillCallout(build, entry)
+	if skill then
+		table.insert(list, skill)
+	end
+	local buffs = buffsCallout(entry)
+	if buffs then
+		table.insert(list, buffs)
+	elseif not uncounted and not isCounted(build, entry) and entry.worth and math.max(entry.worth.damage, entry.worth.defense) < 0.005 then
+		table.insert(list, { kind = "info", text = "PoB finds no effect of this group on the rest of the build. If these minions give an aura or a buff, PoB doesn't model it, so it isn't in your numbers." })
+	end
+	return list
+end
+
+-- A boxed message with an optional action button on its right; returns its height.
+local function drawCallout(x, y, w, callout)
+	local style = CALLOUT_STYLES[callout.kind]
+	local action = callout.action
+	local buttonW = action and ui.buttonWidth(action.label) + 16 or 0
+	local textW = w - 52 - buttonW
+	local h = math.max(ui.wrappedHeight(fontSize.body, "UI", callout.text, textW) + 20, action and theme.metrics.button + 16 or 0)
+	theme.box(x, y, w, h, style.fill, style.border, theme.radius.tile)
+	ui.icon(callout.kind, x + 14, y + 11, style.text, style.fill)
+	ui.wrapped(x + 40, y + 10, fontSize.body, "UI", colors.body, callout.text, textW)
+	if action then
+		ui.button(clicks, x + w - buttonW, y + (h - theme.metrics.button) / 2, action.label, false, action.onClick)
+	end
+	return h
+end
+
+local function roleText(build, entry)
+	if isCounted(build, entry) then
+		return "Counted in your total damage (Include in Full DPS is on, or it is the main skill)."
+	end
+	return "Not counted in your damage: this group is for what its minions give. Turn on Include in Full DPS above if they attack."
+end
+
+local function drawMinionCard(build, entry, x, y, w)
+	local top = y
+	SetDrawLayer(1, 3)
+	local cy = ui.cardHeader(x, y, w, "Minion")
+	local role = isCounted(build, entry) and "counted in your damage" or "support"
+	theme.text(x + w - 20, y + 19, fontSize.body, "UI", colors.muted, role, "RIGHT_X")
+	local inner = w - 40
+	cy = drawMinionControls(build, entry, x + 20, cy) + 16
+	cy = drawMinionTiles(minionTiles(build, entry), x + 20, cy, inner) + 12
+	for _, callout in ipairs(minionCallouts(build, entry)) do
+		cy = cy + drawCallout(x + 20, cy, inner, callout) + 8
+	end
+	cy = cy + ui.wrapped(x + 20, cy + 4, fontSize.small, "UI", colors.faint, roleText(build, entry), inner) + 4
+	local bottom = cy + 16
+	SetDrawLayer(1, 2)
+	ui.card(x, top, w, bottom - top)
+	SetDrawLayer(1, 1)
+	return bottom
+end
+
+-- The bottom of PoB's gem rows (the empty row for a new gem included).
+local function editorBottom(build, group)
+	local slots = build.skillsTab.gemSlots
+	local bottom
+	for index = 1, #group.gemList + 1 do
+		local nameSpec = slots[index] and slots[index].nameSpec
+		if nameSpec and nameSpec:IsShown() then
+			local _, y = nameSpec:GetPos()
+			bottom = math.max(bottom or 0, y + (nameSpec.height or 20))
+		end
+	end
+	return bottom
+end
+
+local function drawMinions(build, group, viewport)
+	local entries = minions.ofGroup(build, group)
+	local top = #entries > 0 and editorBottom(build, group)
+	if not top then
+		return
+	end
+	local x = viewport.x + LIST_WIDTH + PAD
+	local w = math.min(viewport.width - LIST_WIDTH - PAD * 2, MINION_MAX_WIDTH)
+	local y = top + 28
+	for _, entry in ipairs(entries) do
+		y = drawMinionCard(build, entry, x, y, w) + 12
+	end
+end
+
+-- Opens the Skills tab on `group` (the overview's Minions card).
+function skills.open(build, group)
+	if state.build ~= build or not group then
+		return
+	end
+	state.pickedDefault, state.classic = true, false
+	selectGroup(build, group)
+end
+
 function skills.draw(build, viewport)
 	if state.build ~= build then
 		return
@@ -554,7 +1052,12 @@ function skills.draw(build, viewport)
 	if skillsTab.displayGroup then
 		drawWorth(build, skillsTab.displayGroup)
 		measureNext(build, skillsTab.displayGroup)
+		drawMinions(build, skillsTab.displayGroup, viewport)
+		if not build.buildFlag then
+			minions.measureNext(build, minions.ofGroup(build, skillsTab.displayGroup)[1])
+		end
 	end
+	ui.drawOverlay(clicks)
 	SetDrawLayer(5, 0)
 end
 

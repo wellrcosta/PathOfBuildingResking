@@ -4,6 +4,7 @@
 -- (ItemsTab:GetValidRunesForItem).
 
 local theme = require("reskin.theme")
+local minions = require("reskin.minions")
 local ui = require("reskin.ui")
 local art = require("reskin.art")
 local trade = require("reskin.trade")
@@ -75,14 +76,17 @@ local function impactOf(build, slotName, item, index, name)
 		state.impacts[key] = false
 		return false
 	end
-	local function ratio(stat, fallback)
-		local before = theme.finite(base[stat] or (fallback and base[fallback]))
-		local after = theme.finite(output[stat] or (fallback and output[fallback]))
+	-- read: an output key, or a function of the output.
+	local function ratio(read)
+		local function value(o)
+			return theme.finite(type(read) == "function" and read(o) or o[read])
+		end
+		local before, after = value(base), value(output)
 		return before > 0 and after / before or 1
 	end
 	state.impacts[key] = {
 		parts = trial.compare(base, output),
-		score = ratio("CombinedDPS", "TotalDPS") + ratio("TotalEHP") - 2,
+		score = ratio(minions.totalDamage) + ratio("TotalEHP") - 2,
 	}
 	return state.impacts[key]
 end

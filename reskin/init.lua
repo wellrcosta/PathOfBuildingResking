@@ -53,6 +53,9 @@ local skillsView = require("reskin.skills")
 local assumptionsView = require("reskin.assumptions_tab")
 local framed = require("reskin.framed")
 local mainskill = require("reskin.mainskill")
+local minions = require("reskin.minions")
+local loadouts = require("reskin.loadouts")
+require("reskin.spectre_library").apply(buildMode)
 local sharing = require("reskin.sharing")
 local focus = require("reskin.focus")
 local notes = require("reskin.notes")
@@ -93,7 +96,7 @@ local function gearImpact(build, slotNames)
 				-- Compared with the base of this same calculator: one kept from an earlier frame can
 				-- belong to another calculation (the overview's "without buffs" pass).
 				cache.value[slotName] = {
-					damage = theme.loss(baseOutput.CombinedDPS or baseOutput.TotalDPS, output.CombinedDPS or output.TotalDPS),
+					damage = theme.loss(minions.totalDamage(baseOutput), minions.totalDamage(output)),
 					defense = theme.loss(baseOutput.TotalEHP, output.TotalEHP),
 				}
 			end
@@ -138,7 +141,10 @@ local function damageWithoutBuffs(build)
 	local value
 	if next(changes) then
 		value = assumptions.withInputs(build, changes, function(output)
-			return output.CombinedDPS or output.TotalDPS
+			-- As the overview's headline: the minion's damage for minion skills, every counted
+			-- skill together when the main skill deals none.
+			local main = minions.mainSkillDamage(output)
+			return main > 0 and main or output.FullDPS
 		end)
 	end
 	withoutBuffsCache = { build = build, revision = build.outputRevision, value = value }
@@ -159,6 +165,126 @@ local function emptySlots(build)
 end
 
 -- PoE2 keeps skill flags per stat set, PoE1 on the skill.
+-- The overview's Minions card: one row per minion group, then notes on limits.
+local function minionValue(build, entry)
+	if not entry.measured then
+		return nil
+	end
+	if entry.counted or entry.index == build.mainSocketGroup then
+		return theme.number(entry.dps * entry.count) .. " DPS", theme.colors.text
+	end
+	if not entry.worth then
+		return nil
+	end
+	local damage, defense = entry.worth.damage, entry.worth.defense
+	if math.max(damage, defense) < 0.005 then
+		return "support: no effect PoB knows", theme.colors.faint
+	end
+	local isDamage = damage >= defense
+	return string.format("support: -%d%% %s without it", math.floor((isDamage and damage or defense) * 100 + 0.5), isDamage and "dmg" or "def"), theme.colors.muted
+end
+
+local function limitNotes(build)
+	local notes = { }
+	for _, kind in ipairs(minions.limits(build)) do
+		if kind.used > kind.limit then
+			table.insert(notes, { color = theme.colors.warn, text = string.format(
+				"%d %s counted, but you can have %d (gear, passives and ascendancy included). PoB adds all %d, so the totals are too high.",
+				kind.used, kind.name, kind.limit, kind.used) })
+		elseif kind.used < kind.limit then
+			table.insert(notes, { text = string.format("Counting %d of the %d %s you can have. Set each group's count to how many you raise.", kind.used, kind.limit, kind.name) })
+		end
+	end
+	return notes
+end
+
+-- "Wretched Defiler x2, Perfect Forest Tiger": a group's minions, repeats counted.
+local function groupMinionNames(group)
+	local names, counts = { }, { }
+	for _, entry in ipairs(group) do
+		local name = entry.minionName or (entry.library and "no " .. entry.library .. " chosen") or entry.skillName
+		if not counts[name] then
+			table.insert(names, name)
+		end
+		counts[name] = (counts[name] or 0) + entry.spectres
+	end
+	for index, name in ipairs(names) do
+		names[index] = counts[name] > 1 and string.format("%s x%d", name, counts[name]) or name
+	end
+	return table.concat(names, ", ")
+end
+
+-- One row per group: a support group with six spectre gems is one thing to the build.
+local function minionRow(build, group)
+	local first = group[1]
+	local row = { skill = first.skillName, index = first.index, count = first.count }
+	for _, entry in ipairs(group) do
+		row.warn = row.warn or (entry.limit and entry.used > entry.limit) or not entry.minionName
+	end
+	if #group == 1 then
+		row.name = first.minionName or (first.library and "No " .. first.library .. " chosen") or first.skillName
+		row.countText = first.hits > 1 and string.format("x%d, %d hits each", first.spectres, first.hits) or (first.count > 1 and "x" .. first.count) or nil
+		row.value, row.valueColor = minionValue(build, first)
+		return row
+	end
+	row.name = groupMinionNames(group)
+	if minions.isCounted(build, first) then
+		local total = minions.groupDamage(group)
+		row.value, row.valueColor = total and theme.number(total) .. " DPS", theme.colors.text
+	else
+		row.value, row.valueColor = minionValue(build, first)
+	end
+	return row
+end
+
+-- Support groups whose minions attack too: PoB leaves their damage out of the total.
+local function uncountedDamageNotes(build)
+	local notes = { }
+	local base = minions.baseDamage(build)
+	for _, group in ipairs(minions.groups(build)) do
+		local damage = not minions.isCounted(build, group[1]) and minions.groupDamage(group)
+		if damage and base > 0 and damage >= base * 0.01 then
+			table.insert(notes, { text = string.format(
+				"%s also deal %s DPS together (+%d%%), not counted in your total. Count it in the group's Minion card on the Skills tab.",
+				groupMinionNames(group), theme.number(damage), math.floor(damage / base * 100 + 0.5)) })
+		end
+	end
+	return notes
+end
+
+local function minionCard(build)
+	local groups = minions.groups(build)
+	if #groups == 0 then
+		return { rows = { } }
+	end
+	local rows = { }
+	for _, group in ipairs(groups) do
+		table.insert(rows, minionRow(build, group))
+	end
+	local notes = limitNotes(build)
+	for _, note in ipairs(uncountedDamageNotes(build)) do
+		table.insert(notes, note)
+	end
+	if not require("reskin.poe2").active() then
+		table.insert(notes, { text = "Mercenaries: PoB doesn't calculate them, so their damage is in none of these numbers." })
+	end
+	return { rows = rows, notes = notes }
+end
+
+-- Which loadout the numbers come from, or the sets of each part when they are mixed. Nil
+-- for builds with one set of everything.
+local function loadoutInfo(build)
+	local parts, step = loadouts.activeParts(build)
+	local choices = 0
+	for _, part in ipairs(parts) do
+		choices = choices + (part.choice and 1 or 0)
+	end
+	if choices == 0 then
+		return nil
+	end
+	return { name = step and step.name, parts = parts, mixed = step == nil }
+end
+
 local function isAttack(skill)
 	local statSet = skill.activeEffect and skill.activeEffect.statSet
 	local flags = statSet and statSet.skillFlags or skill.skillFlags or { }
@@ -182,6 +308,37 @@ local function buildInfo(build, output)
 	-- A minion skill's damage is the minion's own skill: attacks or spells.
 	local minionSkill = env and env.minion and env.minion.mainSkill
 	info.minionIsAttack = minionSkill and isAttack(minionSkill) or false
+	local mainMinion = minions.mainEntry(build)
+	if mainMinion then
+		info.minionCount, info.minionName = mainMinion.count, mainMinion.minionName
+		info.minionSpectres, info.minionHits = mainMinion.spectres, mainMinion.hits
+	end
+	info.minions = minionCard(build)
+	info.loadout = loadoutInfo(build)
+	info.damageHints = { }
+	local unchosen = minions.unchosen(build)
+	if unchosen then
+		table.insert(info.damageHints, {
+			text = string.format("%s has no %s chosen, so its damage shows as 0. Character imports don't say which ones you raise: add yours to the build's list.",
+				unchosen.skillName, unchosen.library),
+			label = "Choose " .. unchosen.library,
+			onClick = function() minions.openLibrary(build, unchosen) end,
+		})
+	end
+	local supportMain, better = minions.betterMain(build, minions.mainSkillDamage(output))
+	if better then
+		local reason = supportMain
+			and string.format("Your main skill is %s, a support group that isn't counted in your damage: the number above is only its own.", supportMain.minionName or supportMain.skillName)
+			or string.format("Your main skill, %s, deals no damage, so the numbers above are every counted skill together.", info.skillName or "the selected one")
+		table.insert(info.damageHints, {
+			text = string.format("%s Your damage comes from %s.", reason, better.minionName or better.skillName),
+			label = "Use " .. (better.minionName or better.skillName),
+			onClick = function()
+				build.mainSocketGroup = better.index
+				build.buildFlag = true
+			end,
+		})
+	end
 	local ok, flag = pcall(function() return env.modDB:Flag(nil, "ChaosInoculation") end)
 	info.chaosInoculation = (ok and flag) or ((output.Life or 0) <= 1 and output.ChaosMaximumHitTaken == math.huge)
 	-- Who reserves each pool (named in the "you reserve more than you have" warning).
@@ -376,9 +533,29 @@ end
 
 local VIEWS = { OVERVIEW = true, GUIDE = true }
 
+-- PoB reuses one build object for every build it opens and restarts outputRevision at 1, so
+-- caches keyed by the revision could serve the previous build's values. Each open starts
+-- from its own base instead; PoB only compares revisions for equality.
+-- PoB sizes the tree's search field (300 px) for a full-width tree; beside the highlights
+-- panel and the sidebar it can push "Find Timeless Jewel" off the tree. Narrow it instead.
+local function fitTreeSearch(treeTab)
+	local search = treeTab and treeTab.controls.treeSearch
+	if not search then
+		return
+	end
+	local timeless = treeTab.controls.findTimelessJewel
+	local room = shell.treeViewport().width - 10 - (timeless and timeless.width + 8 or 0)
+	search.width = math.max(160, math.min(300, room))
+end
+
+local REVISION_STEP = 1000000
+local revisionBase = 0
+
 local originalInit = buildMode.Init
 function buildMode:Init(...)
 	originalInit(self, ...)
+	revisionBase = revisionBase + REVISION_STEP
+	self.outputRevision = self.outputRevision + revisionBase
 	self.viewMode = "OVERVIEW"
 	-- Main switches an imported build to the tree after Init; the first frame undoes that.
 	self.reskinOpenOverview = true
@@ -400,6 +577,10 @@ local summaryCopiedAt
 local SUMMARY_FEEDBACK_MS = 2000
 
 local function drawOverview(build, output)
+	-- One minion measurement per frame; none while a rebuild is pending.
+	if not build.buildFlag then
+		minions.measureNext(build)
+	end
 	local info = buildInfo(build, output)
 	local spec = build.spec or { }
 	info.className = spec.curAscendClassName ~= "None" and spec.curAscendClassName or spec.curClassName
@@ -415,6 +596,11 @@ local function drawOverview(build, output)
 			build.buildFlag = true
 		end,
 		openAssumptions = function() build.viewMode = "CONFIG" end,
+		openLoadouts = function() loadouts.open() end,
+		openSkillGroup = function(index)
+			build.viewMode = "SKILLS"
+			skillsView.open(build, build.skillsTab.socketGroupList[index])
+		end,
 		findOnTrade = function(slotName) openTrade(build, slotName) end,
 		copySummary = function()
 			Copy(overview.summaryText(model, info))
@@ -598,6 +784,7 @@ function buildMode:OnFrame(inputEvents)
 	if self.viewMode == "TREE" then
 		treeinfo.input(inputEvents)
 		focus.treeInput(inputEvents)
+		fitTreeSearch(self.treeTab)
 	end
 	originalOnFrame(self, inputEvents)
 	maxroll.afterOpen(self)

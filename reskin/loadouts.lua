@@ -1,8 +1,8 @@
 -- Loadouts: guides keep each step of a build (levelling trees, "Animate Guardian" gear, a
 -- mercenary setup...) as a passive tree, an item set, a skill set and a config set that share
--- a name. PoB lists a loadout only when all four exist under that exact name, so steps with
--- only some of them can't be picked there. Here every name is a step: picking it switches
--- each part that has a set by that name and leaves the others as they are.
+-- a name or a "{id}" link. PoB lists a loadout only when all four exist, so steps with only
+-- some of them can't be picked there. Here every name or link is a step: picking it switches
+-- each part that belongs to it and leaves the others as they are.
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
@@ -31,10 +31,23 @@ local function setTitle(set)
 	return set and set.title or "Default"
 end
 
--- Every set name in order: trees first (guides order them by progression), then names that
--- only exist as item, skill or config sets.
+-- PoB's loadout links: "{16}" (or "{1,2}") in a set's title ties it to the tree and sets with
+-- the same id, whatever the rest of their names ("Bonemeld DMG {16}" tree, "Bonemeld {16}"
+-- items). Same rule as PoB's SyncLoadouts.
+local function linkIds(title)
+	local ids = { }
+	local list = title:match("%{([%w,]+)%}")
+	for id in (list or ""):gmatch("[^,]+") do
+		table.insert(ids, id)
+	end
+	return ids
+end
+
+-- Every step in order: trees first (guides order them by progression), then steps that
+-- only exist as item, skill or config sets. Linked sets join their id's step; unlinked ones
+-- join the step with their exact name.
 function loadouts.steps(build)
-	local steps, byName = { }, { }
+	local steps, byName, byLink = { }, { }, { }
 	local function stepFor(name)
 		if not byName[name] then
 			byName[name] = { name = name }
@@ -42,14 +55,37 @@ function loadouts.steps(build)
 		end
 		return byName[name]
 	end
+	local function linkedStep(id, title, ids)
+		if not byLink[id] then
+			-- A title with several ids makes one step per id: the id tells them apart.
+			byLink[id] = stepFor(#ids > 1 and title:gsub("%s*%{[%w,]+%}", "") .. " {" .. id .. "}" or title)
+		end
+		return byLink[id]
+	end
 	for specId, spec in ipairs(build.treeTab.specList) do
-		local step = stepFor(setTitle(spec))
-		step.tree = step.tree or specId
+		local title = setTitle(spec)
+		local ids = linkIds(title)
+		if #ids == 0 then
+			local step = stepFor(title)
+			step.tree = step.tree or specId
+		end
+		for _, id in ipairs(ids) do
+			local step = linkedStep(id, title, ids)
+			step.tree = step.tree or specId
+		end
 	end
 	local function addSets(key, orderList, sets)
 		for _, setId in ipairs(orderList) do
-			local step = stepFor(setTitle(sets[setId]))
-			step[key] = step[key] or setId
+			local title = setTitle(sets[setId])
+			local ids = linkIds(title)
+			if #ids == 0 then
+				local step = stepFor(title)
+				step[key] = step[key] or setId
+			end
+			for _, id in ipairs(ids) do
+				local step = linkedStep(id, title, ids)
+				step[key] = step[key] or setId
+			end
 		end
 	end
 	addSets("items", build.itemsTab.itemSetOrderList, build.itemsTab.itemSets)
@@ -78,6 +114,47 @@ function loadouts.current(build)
 		end
 	end
 	return setTitle(build.treeTab.specList[build.treeTab.activeSpec]), false
+end
+
+-- Whether every active part with a choice (more than one set) belongs to the step: the
+-- step names them, or leaves them free.
+local function stepHolds(step, active)
+	local holds = false
+	for key, part in pairs(active) do
+		if part.count > 1 and step[key] ~= nil then
+			if step[key] ~= part.id then
+				return false
+			end
+			holds = true
+		end
+	end
+	return holds
+end
+
+-- The active set of each part, and the loadout they all belong to (nil when they come from
+-- different ones: a tree from one step, items from another). Returns { { label, title } }, step.
+function loadouts.activeParts(build)
+	local active = {
+		tree = { id = build.treeTab.activeSpec, list = build.treeTab.specList, count = #build.treeTab.specList },
+		items = { id = build.itemsTab.activeItemSetId, list = build.itemsTab.itemSets, count = #build.itemsTab.itemSetOrderList },
+		skills = { id = build.skillsTab.activeSkillSetId, list = build.skillsTab.skillSets, count = #build.skillsTab.skillSetOrderList },
+		config = { id = build.configTab.activeConfigSetId, list = build.configTab.configSets, count = #build.configTab.configSetOrderList },
+	}
+	local parts = { }
+	for _, part in ipairs(PARTS) do
+		local source = active[part.key]
+		table.insert(parts, { label = part.label, title = setTitle(source.list[source.id]), choice = source.count > 1 })
+	end
+	for _, step in ipairs(loadouts.steps(build)) do
+		if stepHolds(step, active) then
+			return parts, step
+		end
+	end
+	return parts, nil
+end
+
+function loadouts.open()
+	state.open, state.scroll = true, 0
 end
 
 function loadouts.apply(build, step)
@@ -186,7 +263,7 @@ function loadouts.drawMenu(build)
 	SetDrawLayer(10, 0)
 	theme.box(x, y, MENU_WIDTH, height, colors.panel, colors.control, theme.radius.tile)
 	theme.text(x + 14, y + 10, fontSize.heading, "UI BOLD", colors.text, "Loadouts")
-	theme.text(x + 14, y + 32, fontSize.small, "UI", colors.faint, "Switches every part that has a set by that name; the rest stays.")
+	theme.text(x + 14, y + 32, fontSize.small, "UI", colors.faint, "Switches every part linked to it (same {id}, or same name); the rest stays.")
 	local ry = y + 54
 	for index = state.scroll + 1, state.scroll + rows do
 		local step = steps[index]

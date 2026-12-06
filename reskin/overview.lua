@@ -84,6 +84,7 @@ local function defenseTiles(output)
 		local chaosNote = chaosImmune and "chaos immune" or ("chaos " .. theme.percent(output.ChaosResist or 0))
 		table.insert(tiles, {
 			label = "Resistances",
+			weight = 1.6,
 			value = theme.esc("fire") .. fire .. theme.esc("muted") .. " / " .. theme.esc("cold") .. cold .. theme.esc("muted") .. " / " .. theme.esc("lightning") .. lightning
 				.. theme.esc("muted") .. " / " .. theme.esc("chaos") .. chaos,
 			note = (allCapped and "elements capped" or "elements not capped") .. ", " .. chaosNote,
@@ -292,6 +293,16 @@ local function totalDamage(output)
 	return math.max(output.CombinedDPS or 0, output.TotalDPS or 0, partsTotal), parts
 end
 
+-- PoB's Full DPS adds culling: enemies die at 10% life (or more), so it counts the last
+-- part of their life as dealt, +11% or so.
+local function cullingDamage(output)
+	for _, part in ipairs(output.SkillDPS or { }) do
+		if part.name == "Full Culling DPS" and positive(part.dps) then
+			return part.dps
+		end
+	end
+end
+
 local KIND_ORDER = { bad = 1, warn = 2, info = 3 }
 
 function overview.model(output, info)
@@ -301,6 +312,33 @@ function overview.model(output, info)
 		source, subject = output.Minion, "minion"
 	end
 	local total, parts = totalDamage(source)
+	-- PoB's minion numbers are one minion's; the main group raises `minionCount` of them.
+	local count = subject and info.minionCount or 1
+	local each = total
+	if count > 1 then
+		total = total * count
+		for _, part in ipairs(parts) do
+			part.value = part.value * count
+		end
+	end
+	local label = subject and "total minion damage per second" or "total damage per second"
+	if count > 1 then
+		local hits = info.minionHits or 1
+		if hits > 1 then
+			label = string.format("total damage per second of %dx %s, %d hits each (%s per hit)",
+				info.minionSpectres, info.minionName or "minion", hits, theme.number(each))
+		else
+			label = string.format("total damage per second of %dx %s (%s each)", count, info.minionName or "minion", theme.number(each))
+		end
+	end
+	-- A main skill that deals nothing (Desecrate, an aura): the build's damage is its counted
+	-- skills together, not 0.
+	local culling = cullingDamage(output)
+	if total == 0 and positive(output.FullDPS) then
+		total, parts = output.FullDPS, { }
+		label = "total damage per second, every counted skill together"
+			.. (culling and " (" .. theme.number(culling) .. " of it from culling)" or "")
+	end
 	-- Minion damage is explained from the minion's own stats (sources.lua "Minion*" keys).
 	local function key(name)
 		return subject and ("Minion" .. name) or name
@@ -314,8 +352,9 @@ function overview.model(output, info)
 			-- Some skill setups come out of PoB's calculation as infinite damage.
 			finite = total == total and total < math.huge,
 			key = key("Damage"),
-			label = subject and "total minion damage per second" or "total damage per second",
+			label = label,
 			fullDPS = positive(output.FullDPS) and output.FullDPS > total * 1.01 and output.FullDPS or nil,
+			culling = culling,
 			parts = parts,
 			tiles = {
 				{ label = "average hit", key = key("Damage"), value = theme.number(positive(source.AverageHit) or source.AverageDamage) },
@@ -324,8 +363,11 @@ function overview.model(output, info)
 				{ label = "crit multiplier", key = key("CritMultiplier"), value = positive(source.CritMultiplier) and string.format("x%.2f", source.CritMultiplier) or "can't crit" },
 			},
 			assumptions = info.assumptions or { },
-			withoutBuffs = info.withoutBuffs,
+			withoutBuffs = info.withoutBuffs and info.withoutBuffs * count,
+			hints = info.damageHints or { },
 		},
+		minions = info.minions or { },
+		loadout = info.loadout,
 		defense = {
 			ehp = output.TotalEHP,
 			hits = hitRows(output),
@@ -452,23 +494,35 @@ local function tileRow(x, y, w, tiles, height, detailed, buttons)
 		return y
 	end
 	local gap = 10
-	local tileW = (w - gap * (count - 1)) / count
-	for i, tile in ipairs(tiles) do
-		local tx = x + (i - 1) * (tileW + gap)
+	-- A tile's `weight` (default 1) is its share of the row: resistances need more room.
+	local totalWeight = 0
+	for _, tile in ipairs(tiles) do
+		totalWeight = totalWeight + (tile.weight or 1)
+	end
+	local unitW = (w - gap * (count - 1)) / totalWeight
+	local tx = x
+	for _, tile in ipairs(tiles) do
+		local tileW = unitW * (tile.weight or 1)
 		theme.box(tx, y, tileW, height, colors.well, colors.line, theme.radius.tile)
+		-- Long values (four resistances, "immune") shrink to stay inside the tile.
+		local textW = tileW - 28
+		local valueSize = detailed and ui.shrink(fontSize.value, "UI BOLD", StripEscapes(tile.value), textW, 11) or 22
+		local valueY = detailed and y + 30 + (fontSize.value - valueSize) / 2 or y + 12
 		if buttons then
-			tileSources(buttons, tile, tx, y, tileW, height, detailed and y + 30 or y + 12, detailed and 17 or 22)
+			tileSources(buttons, tile, tx, y, tileW, height, valueY, valueSize)
 		end
 		if detailed then
 			theme.text(tx + 14, y + 11, fontSize.small, "UI", colors.muted, tile.label)
-			theme.text(tx + 14, y + 30, fontSize.value, "UI BOLD", colors.text, tile.value)
+			theme.text(tx + 14, valueY, valueSize, "UI BOLD", colors.text, tile.value)
 			if tile.note then
-				theme.text(tx + 14, y + 52, fontSize.small, "UI", tile.noteColor or colors.faint, tile.note)
+				local noteSize = ui.shrink(fontSize.small, "UI", tile.note, textW, 10)
+				theme.text(tx + 14, y + 52, noteSize, "UI", tile.noteColor or colors.faint, ui.fit(noteSize, "UI", tile.note, textW))
 			end
 		else
 			theme.text(tx + 14, y + 12, fontSize.title, "UI BOLD", colors.text, tile.value)
 			theme.text(tx + 14, y + 40, fontSize.small, "UI", colors.muted, tile.label)
 		end
+		tx = tx + tileW + gap
 	end
 	return y + height
 end
@@ -552,6 +606,19 @@ local function drawAssumes(damage, x, y, w, buttons, actions)
 	return y + 20
 end
 
+-- Something that makes the headline wrong (a support spectre as the main skill, a spectre
+-- gem with no spectre chosen), with its fix. hint: { text, label, onClick }
+local function drawHint(hint, x, y, w, buttons)
+	local buttonW = buttonWidth(hint.label)
+	local textW = w - 72 - buttonW
+	local h = math.max(ui.wrappedHeight(fontSize.body, "UI", hint.text, textW) + 20, theme.metrics.buttonCompact + 24)
+	theme.box(x, y, w, h, colors.warnFill, colors.warnBorder, theme.radius.tile)
+	ui.icon("warn", x + 14, y + 11, colors.warnText, colors.warnFill)
+	ui.wrapped(x + 40, y + 10, fontSize.body, "UI", colors.body, hint.text, textW)
+	table.insert(buttons, cardButton(x + w - buttonW - 12, y + (h - theme.metrics.buttonCompact - 4) / 2, hint.label, hint.onClick))
+	return y + h
+end
+
 local function drawDamage(model, x, y, w, buttons, actions)
 	local inner = w - CARD_PAD * 2
 	local ix = x + CARD_PAD
@@ -573,15 +640,26 @@ local function drawDamage(model, x, y, w, buttons, actions)
 	end
 	cy = cy + 54
 	local label = damage.finite and damage.label:gsub("^%l", string.upper) or "PoB's calculation came out infinite for this skill: check how it is triggered or set up, or pick another main skill."
-	theme.text(ix, cy, fontSize.body, "UI", damage.finite and colors.muted or colors.warn, label)
+	local labelColor = damage.finite and colors.muted or colors.warn
+	if damage.finite then
+		ui.fitted(ix, cy, fontSize.body, "UI", labelColor, label, inner)
+	else
+		theme.text(ix, cy, fontSize.body, "UI", labelColor, label)
+	end
 	if not damage.finite then
 		cy = drawAlternatives(damage, ix, cy + 28, inner, buttons, actions) - 32
 	end
+	-- Own line: the headline's label can take the whole width (minion counts, names).
 	if damage.fullDPS then
 		local full = theme.esc("muted") .. "All included skills together: " .. theme.esc("text") .. theme.number(damage.fullDPS)
-		theme.text(ix + inner, cy, fontSize.body, "UI", colors.text, full, "RIGHT_X")
+			.. (damage.culling and theme.esc("muted") .. " (" .. theme.number(damage.culling) .. " from culling)" or "")
+		cy = cy + 22
+		ui.fitted(ix, cy, fontSize.body, "UI", colors.text, full, inner)
 	end
 	cy = cy + 32
+	for _, hint in ipairs(damage.hints) do
+		cy = drawHint(hint, ix, cy, inner, buttons) + 16
+	end
 	if #damage.parts > 0 and damage.total > 0 and damage.finite then
 		cy = drawDamageParts(damage, ix, cy, inner)
 	end
@@ -741,6 +819,70 @@ local function drawGear(model, x, y, w, buttons, actions)
 	return bottom
 end
 
+-- Minion groups: what each one raises, how many, and what it is worth. A row opens the group
+-- on the Skills tab, where it is set up.
+-- model.minions: { rows = { { name, skill, count, value, valueColor, warn, index } }, notes = { { text, color } } }
+local function drawMinions(model, x, y, w, buttons, actions)
+	local rows = model.minions.rows or { }
+	if #rows == 0 then
+		return y
+	end
+	local top = y
+	SetDrawLayer(nil, 2)
+	local cy = ui.cardHeader(x, y, w, "Minions")
+	local ix, inner = x + CARD_PAD, w - CARD_PAD * 2
+	theme.text(ix, cy, fontSize.body, "UI", colors.muted, "Each minion group: how many PoB counts and what they deal. Click one to set it up.")
+	cy = cy + 28
+	local rowH = 30
+	for _, row in ipairs(rows) do
+		if ui.hovered(x + 8, cy, w - 16, rowH) then
+			theme.rect(x + 8, cy, w - 16, rowH, colors.raised, theme.radius.control)
+		end
+		local value = row.value or "measuring..."
+		theme.text(ix + inner, cy + 7, fontSize.body, "UI BOLD", row.valueColor or colors.text, value, "RIGHT_X")
+		local valueW = theme.width(fontSize.body, "UI BOLD", value) + 16
+		local left = (row.warn and theme.esc("warn") .. "\226\154\160 " or "") .. theme.esc("text") .. row.name
+			.. (row.countText and theme.esc("accentText") .. "  " .. row.countText or "")
+			.. theme.esc("faint") .. "  " .. row.skill
+		-- One line per row: long group names (six spectres) end in "...".
+		theme.text(ix, cy + 7, fontSize.body, "UI", colors.text, ui.fit(fontSize.body, "UI", left, inner - valueW))
+		table.insert(buttons, { x = x + 8, y = cy, w = w - 16, h = rowH, onClick = function() actions.openSkillGroup(row.index) end })
+		cy = cy + rowH
+	end
+	for _, note in ipairs(model.minions.notes or { }) do
+		cy = cy + 6 + ui.wrapped(ix, cy + 6, fontSize.small, "UI", note.color or colors.faint, note.text, inner)
+	end
+	local bottom = cy + CARD_PAD - 8
+	SetDrawLayer(nil, 1)
+	ui.card(x, top, w, bottom - top)
+	return bottom
+end
+
+-- Which loadout the numbers come from. Picking a tree from one loadout and items from
+-- another is allowed; the numbers are then that mix, so it is said up front.
+-- model.loadout: { name, parts = { { label, title } }, mixed }
+local function drawLoadout(model, x, y, w, buttons, actions)
+	local loadout = model.loadout
+	if not loadout then
+		return y
+	end
+	if not loadout.mixed then
+		local text = theme.esc("muted") .. "Loadout: " .. theme.esc("text") .. loadout.name
+		ui.fitted(x, y, fontSize.body, "UI", colors.text, text, w)
+		return y + 22 + GAP / 2
+	end
+	local names = { }
+	for _, part in ipairs(loadout.parts) do
+		table.insert(names, part.label .. " \"" .. part.title .. "\"")
+	end
+	local hint = {
+		text = "Sets from different loadouts: " .. table.concat(names, ", ") .. ". The numbers are this mix, not one loadout.",
+		label = "Pick a loadout",
+		onClick = actions.openLoadouts,
+	}
+	return drawHint(hint, x, y, w, buttons) + GAP
+end
+
 -- Draws into the tab area, scrolled up by `scroll` px. Returns the clickable buttons
 -- { x, y, w, h, onClick } in screen space and the content's full height.
 -- actions: { openAssumptions = fn(), findOnTrade = fn(slotName) }
@@ -752,17 +894,22 @@ function overview.draw(model, viewport, scroll, actions)
 	theme.rect(0, 0, viewport.width, viewport.height, colors.ground)
 	local width = viewport.width - PAD * 2
 	local top = PAD - (scroll or 0)
+	top = drawLoadout(model, PAD, top, width, buttons, actions)
 	local bottom
 	if viewport.width >= 1100 then
 		local leftW = math.floor((width - GAP) * 0.46)
 		local rightX, rightW = PAD + leftW + GAP, width - leftW - GAP
 		local left = drawDamage(model, PAD, top, leftW, buttons, actions) + GAP
+		left = drawMinions(model, PAD, left, leftW, buttons, actions)
+		left = left + (#(model.minions.rows or { }) > 0 and GAP or 0)
 		left = drawGear(model, PAD, left, leftW, buttons, actions)
 		local right = drawDefense(model, rightX, top, rightW, buttons) + GAP
 		right = drawInsights(model, rightX, right, rightW, buttons, actions)
 		bottom = math.max(left, right)
 	else
 		local y = drawDamage(model, PAD, top, width, buttons, actions) + GAP
+		y = drawMinions(model, PAD, y, width, buttons, actions)
+		y = y + (#(model.minions.rows or { }) > 0 and GAP or 0)
 		y = drawDefense(model, PAD, y, width, buttons) + GAP
 		y = drawInsights(model, PAD, y, width, buttons, actions) + GAP
 		bottom = drawGear(model, PAD, y, width, buttons, actions)

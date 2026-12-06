@@ -12,6 +12,7 @@
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
 local trial = require("reskin.trial")
+local minions = require("reskin.minions")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -109,31 +110,26 @@ end
 
 -- Adds an entry list's stats to `totals`. With a catalog, also records each stat's label and
 -- groups the stats sharing one ("# to # Added Cold Damage" is a minimum and a maximum stat),
--- in the node's own order: catalog = { labels = { key = label }, groups = { label = { keys } } }.
-local function addStats(totals, entries, catalog)
+-- in the node's own order, and the passives (nodeId) each label can land on:
+-- catalog = { labels = { key = label }, groups = { label = { keys } }, on = { label = { nodeId = true } } }.
+local function addStats(totals, entries, catalog, nodeId)
 	for _, entry in ipairs(entries or { }) do
 		local node = entry.node
 		for key, stat in pairs(node and node.stats or { }) do
 			totals[key] = (totals[key] or 0) + statValue(entry, stat)
 		end
 		for _, key in ipairs(catalog and node and node.sortedStats or { }) do
-			if not catalog.labels[key] then
-				local label = statLabel(node, key)
+			local label = catalog.labels[key]
+			if not label then
+				label = statLabel(node, key)
 				catalog.labels[key] = label
 				catalog.groups[label] = catalog.groups[label] or { }
 				table.insert(catalog.groups[label], key)
 			end
+			catalog.on[label] = catalog.on[label] or { }
+			catalog.on[label][nodeId] = true
 		end
 	end
-end
-
--- What a seed puts on one passive (entries), for either kind of jewel.
-local function entriesFor(info, seed, nodeId)
-	if info.jewelType >= FIRST_ABYSS_TYPE then
-		local modification = abyssChanges(info, seed)[nodeId]
-		return modification and abyssEntries(modification) or { }
-	end
-	return classicEntries(seed, nodeId, info.jewelType) or { }
 end
 
 -- Every stat a seed gives on the passives that count, summed: { statKey = total }.
@@ -142,12 +138,12 @@ local function seedTotals(info, seed, catalog)
 	if info.jewelType >= FIRST_ABYSS_TYPE then
 		for nodeId, modification in pairs(abyssChanges(info, seed)) do
 			if info.allocated[nodeId] then
-				addStats(totals, abyssEntries(modification), catalog)
+				addStats(totals, abyssEntries(modification), catalog, nodeId)
 			end
 		end
 	else
 		for _, nodeId in ipairs(info.nodeIds) do
-			addStats(totals, classicEntries(seed, nodeId, info.jewelType), catalog)
+			addStats(totals, classicEntries(seed, nodeId, info.jewelType), catalog, nodeId)
 		end
 	end
 	return totals
@@ -199,10 +195,33 @@ local function worthOf(build, node)
 	if not ok or not output then
 		return false
 	end
-	local function loss(key, fallback)
-		return theme.loss(base[key] or (fallback and base[fallback]), output[key] or (fallback and output[fallback]))
+	return { damage = theme.loss(minions.totalDamage(base), minions.totalDamage(output)), defense = theme.loss(base.TotalEHP, output.TotalEHP) }
+end
+
+-- What a stat's text adds to the build, as a passive of its own: { damage, defense } gains
+-- (shares of the build's) and the trial bar's parts ("Str +40"), false when PoB can't read the text.
+local MEASURE_NODE_ID = 9999999
+local function statWorth(build, text)
+	local mods, unrecognized = modLib.parseMod(text)
+	if not mods or unrecognized then
+		return false
 	end
-	return { damage = loss("CombinedDPS", "TotalDPS"), defense = loss("TotalEHP") }
+	local modList = theme.newControl("ModList")
+	for _, mod in ipairs(mods) do
+		mod.source = "Tree:" .. MEASURE_NODE_ID
+		modList:AddMod(mod)
+	end
+	local node = { id = MEASURE_NODE_ID, type = "Normal", dn = text, sd = { text }, modList = modList, linked = { } }
+	local calcFunc, base = build.calcsTab:GetMiscCalculator()
+	local ok, output = pcall(calcFunc, { addNodes = { [node] = true } })
+	if not ok or not output then
+		return false
+	end
+	return {
+		damage = -theme.loss(minions.totalDamage(base), minions.totalDamage(output)),
+		defense = -theme.loss(base.TotalEHP, output.TotalEHP),
+		parts = trial.compare(base, output),
+	}
 end
 
 local function nodeText(node)
@@ -228,11 +247,12 @@ local function analyse(build, entry)
 		item = item, jewelType = jewelType, seed = conqueredBy.id, socketId = entry.nodeId,
 		conqueror = conquerorName(item, conqueredBy.id), passives = { }, nodeIds = { }, allocated = spec.allocNodes,
 	}
-	local function addPassive(nodeId)
+	-- fixed: what the jewel does there doesn't depend on the seed.
+	local function addPassive(nodeId, fixed)
 		local original = spec.tree.nodes[nodeId]
 		table.insert(info.passives, {
 			id = nodeId, original = original.dn, kind = original.type, node = spec.nodes[nodeId],
-			becomes = nodeText(spec.nodes[nodeId]),
+			becomes = nodeText(spec.nodes[nodeId]), fixed = fixed,
 		})
 	end
 	if jewelType >= FIRST_ABYSS_TYPE then
@@ -252,11 +272,11 @@ local function analyse(build, entry)
 		for nodeId in pairs(inRadius) do
 			local original = spec.tree.nodes[nodeId]
 			local kind = original and original.type
-			local counts = kind == "Notable" or kind == "Keystone" or (withSmall and kind == "Normal")
-			if spec.allocNodes[nodeId] and counts then
-				addPassive(nodeId)
+			local bySeed = kind == "Notable" or (withSmall and kind == "Normal")
+			if spec.allocNodes[nodeId] and (bySeed or kind == "Keystone" or kind == "Normal") then
 				-- The keystone follows the conqueror, not the seed.
-				if kind ~= "Keystone" then
+				addPassive(nodeId, not bySeed)
+				if bySeed then
 					table.insert(info.nodeIds, nodeId)
 				end
 			end
@@ -277,7 +297,7 @@ local function stateFor(build, entry)
 	if not state or state.revision ~= build.outputRevision then
 		local previous = state
 		state = {
-			revision = build.outputRevision, info = analyse(build, entry), batch = 1,
+			revision = build.outputRevision, info = analyse(build, entry), batch = 1, statWorth = { },
 			picked = previous and previous.picked, anyConqueror = previous and previous.anyConqueror or false,
 		}
 		-- Trying another seed changes only the seed: the same socket and passives keep the scan.
@@ -314,7 +334,7 @@ local function scan(state)
 	local info = state.info
 	if not state.seeds then
 		local first, last, step = seedRange(info)
-		state.seeds = { first = first, last = last, step = step, cursor = first, list = { }, best = { }, labels = { }, groups = { } }
+		state.seeds = { first = first, last = last, step = step, cursor = first, list = { }, best = { }, labels = { }, groups = { }, on = { } }
 	end
 	local seeds = state.seeds
 	if seeds.done then
@@ -335,20 +355,12 @@ local function scan(state)
 	seeds.done = seeds.cursor > seeds.last
 end
 
--- The stats your seed gives on passives that matter to your build start picked.
+-- The stats worth something to your build (at their best total) start picked.
 local function defaultPicks(state)
-	local info, picked = state.info, { }
-	for _, passive in ipairs(info.passives) do
-		local worth = passive.worth
-		if worth and math.max(worth.damage, worth.defense) >= 0.005 and passive.kind ~= "Keystone" then
-			for _, entry in ipairs(entriesFor(info, info.seed, passive.id)) do
-				for key in pairs(entry.node and entry.node.stats or { }) do
-					local label = state.seeds.labels[key]
-					if label and state.seeds.best[key] then
-						picked[label] = true
-					end
-				end
-			end
+	local picked = { }
+	for label, worth in pairs(state.statWorth) do
+		if worth and math.max(worth.damage, worth.defense) >= 0.005 then
+			picked[label] = true
 		end
 	end
 	return picked
@@ -450,6 +462,15 @@ local function cardHeaderHeight(subtitle, width)
 	return 44 + ui.wrappedHeight(fontSize.small, "UI", subtitle, width - 40, 16)
 end
 
+local function passiveTitle(passive)
+	if passive.kind == "Keystone" then
+		return "Keystone: " .. passive.original .. " (follows the conqueror, not the seed)"
+	elseif passive.fixed then
+		return passive.original .. " (the same with every seed)"
+	end
+	return passive.original
+end
+
 -- 1. The passives that count in this socket and what your seed made of them.
 local function drawSocket(build, state, x, y, width)
 	local info = state.info
@@ -457,7 +478,7 @@ local function drawSocket(build, state, x, y, width)
 	local worthX = cx + inner - 130
 	local textW = worthX - cx - 12
 	local function rowHeight(passive)
-		return ui.wrappedHeight(fontSize.body, "UI", passive.original, textW, 17) + ui.wrappedHeight(fontSize.body, "UI BOLD", passive.becomes, textW, 18) + 14
+		return ui.wrappedHeight(fontSize.body, "UI", passiveTitle(passive), textW, 17) + ui.wrappedHeight(fontSize.body, "UI BOLD", passive.becomes, textW, 18) + 14
 	end
 	local rowsH = 0
 	for _, passive in ipairs(info.passives) do
@@ -476,8 +497,7 @@ local function drawSocket(build, state, x, y, width)
 			passive.worth = worthOf(build, passive.node)
 			measured = true
 		end
-		local title = (passive.kind == "Keystone" and "Keystone: " or "") .. passive.original
-		local titleH = ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, title, textW, 17)
+		local titleH = ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, passiveTitle(passive), textW, 17)
 		ui.wrapped(cx, cy + titleH, fontSize.body, "UI BOLD", colors.text, passive.becomes, textW, 18)
 		local text, color = worthText(passive.worth)
 		theme.text(worthX, cy + 8, fontSize.body, "UI BOLD", color, text)
@@ -511,7 +531,7 @@ local function groupValues(keys, totals)
 	return table.concat(parts, "-")
 end
 
--- Stats (by label) sorted: picked first, then by name.
+-- Stats (by label) sorted: picked first, then by what they're worth to the build, then by name.
 local function statList(state)
 	local list = { }
 	for label, keys in pairs(state.seeds.groups) do
@@ -525,30 +545,72 @@ local function statList(state)
 		if pickedA ~= pickedB then
 			return pickedA > pickedB
 		end
+		local worthA, worthB = state.statWorth[a.label], state.statWorth[b.label]
+		local gainA = worthA and math.max(worthA.damage, worthA.defense) or 0
+		local gainB = worthB and math.max(worthB.damage, worthB.defense) or 0
+		if gainA ~= gainB then
+			return gainA > gainB
+		end
+		-- Then the ones that move something else (attributes, armour) before the ones that don't.
+		local movesA = worthA and worthA.parts and #worthA.parts > 0 and 1 or 0
+		local movesB = worthB and worthB.parts and #worthB.parts > 0 and 1 or 0
+		if movesA ~= movesB then
+			return movesA > movesB
+		end
 		return a.label < b.label
 	end)
 	return list
+end
+
+local function gainText(worth)
+	if worth == nil then
+		return "measuring...", colors.faint
+	elseif not worth then
+		return "not in PoB's math", colors.faint
+	end
+	local biggest = math.max(worth.damage, worth.defense)
+	if biggest < 0.005 then
+		-- Nothing on damage or defense: what else it moves (attributes, armour, a resistance).
+		local part = worth.parts and worth.parts[1]
+		return part and part.label or "no change", part and colors.muted or colors.faint
+	end
+	local label = worth.damage >= worth.defense and "damage" or "defense"
+	return string.format("+%d%% %s", math.floor(biggest * 100 + 0.5), label), colors.good
+end
+
+-- "on Endurance, Sanctum of Thought": your passives a stat can land on.
+local function onText(state, label)
+	local names = { }
+	for _, passive in ipairs(state.info.passives) do
+		if (state.seeds.on[label] or { })[passive.id] then
+			table.insert(names, passive.original)
+		end
+	end
+	return #names > 0 and ("on " .. table.concat(names, ", ")) or ""
 end
 
 -- 2. Every stat a seed can give here; click a row to pick it.
 local function drawStats(clicks, state, yours, x, y, width)
 	local list = statList(state)
 	local cx, inner = x + 20, width - 40
-	local valuesX = cx + inner - 170
+	local valuesX = cx + inner - 300
+	local worthX = valuesX + 180
 	local labelW = valuesX - cx - 40
 	local function rowHeight(stat)
-		return math.max(28, ui.wrappedHeight(fontSize.body, "UI", stat.label, labelW, 18) + 10)
+		return math.max(28, ui.wrappedHeight(fontSize.body, "UI", stat.label, labelW, 18)
+			+ ui.wrappedHeight(fontSize.small, "UI", onText(state, stat.label), labelW, 16) + 10)
 	end
 	local rowsH = 0
 	for _, stat in ipairs(list) do
 		rowsH = rowsH + rowHeight(stat)
 	end
-	local subtitle = "Every stat a seed can put on those passives, summed over them. Pick the ones you want: seeds are ranked by them."
+	local subtitle = "Every stat a seed can put on those passives, summed over them, and what its best total adds to your build. Pick the ones you want: seeds are ranked by them."
 	local headerH = cardHeaderHeight(subtitle, width) + 22
 	theme.box(x, y, width, headerH + rowsH + 12, colors.panel, colors.line, theme.radius.card)
 	local cy = cardHeader(x, y, "Stats to look for", subtitle, width)
 	theme.text(valuesX, cy, fontSize.small, "UI", colors.faint, "Best seed")
 	theme.text(valuesX + 90, cy, fontSize.small, "UI", colors.faint, "Yours")
+	theme.text(worthX, cy, fontSize.small, "UI", colors.faint, "Worth (best)")
 	cy = cy + 22
 	for _, stat in ipairs(list) do
 		local rowH = rowHeight(stat)
@@ -557,7 +619,10 @@ local function drawStats(clicks, state, yours, x, y, width)
 			theme.rect(cx - 6, cy - 4, inner + 12, rowH, colors.raised, theme.radius.control)
 		end
 		ui.drawCheck(cx, cy, picked)
-		ui.wrapped(cx + 30, cy, fontSize.body, picked and "UI BOLD" or "UI", picked and colors.text or colors.muted, stat.label, labelW, 18)
+		local labelH = ui.wrapped(cx + 30, cy, fontSize.body, picked and "UI BOLD" or "UI", picked and colors.text or colors.muted, stat.label, labelW, 18)
+		ui.wrapped(cx + 30, cy + labelH, fontSize.small, "UI", colors.faint, onText(state, stat.label), labelW, 16)
+		local worth, worthColor = gainText(state.statWorth[stat.label])
+		theme.text(worthX, cy, fontSize.body, "UI BOLD", worthColor, worth)
 		theme.text(valuesX, cy, fontSize.body, "UI BOLD", colors.text, stat.best)
 		local mine = groupValues(stat.keys, yours)
 		theme.text(valuesX + 90, cy, fontSize.body, "UI", mine and colors.text or colors.faint, mine or "-")
@@ -600,15 +665,30 @@ local function seedLine(state, labels, entry)
 	return table.concat(parts, " · ")
 end
 
+-- Whether two seeds give the same stats here (many seeds do: a jewel has few outcomes per passive).
+local function sameTotals(a, b)
+	for key, value in pairs(a) do
+		if b[key] ~= value then
+			return false
+		end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then
+			return false
+		end
+	end
+	return true
+end
+
 -- 3. The best seeds and what each gives.
-local function drawResults(build, clicks, state, ranking, x, y, width, batchSize)
+local function drawResults(build, clicks, state, ranking, yours, x, y, width, batchSize)
 	local keys = pickedLabels(state)
 	local cx, inner = x + 20, width - 40
 	local shown = math.min(#ranking, RESULT_ROWS)
 	local lines, rowsH = { }, 0
 	for index = 1, shown do
 		lines[index] = seedLine(state, keys, ranking[index])
-		rowsH = rowsH + math.max(ui.wrappedHeight(fontSize.body, "UI", lines[index], inner - 240, 17), 28) + 12
+		rowsH = rowsH + math.max(ui.wrappedHeight(fontSize.body, "UI", lines[index], inner - 290, 17), 28) + 12
 	end
 	local title
 	if #keys == 0 then
@@ -629,9 +709,13 @@ local function drawResults(build, clicks, state, ranking, x, y, width, batchSize
 		local entry = ranking[index]
 		theme.text(cx, cy, fontSize.body, "UI BOLD", entry.seed == state.info.seed and colors.accentText or colors.text, "Seed " .. entry.seed)
 		theme.text(cx + 100, cy, fontSize.body, "UI", colors.faint, string.format("%d of %d", entry.count, #keys))
-		local lineH = ui.wrapped(cx + 150, cy, fontSize.body, "UI", colors.muted, lines[index], inner - 240, 17)
+		local lineH = ui.wrapped(cx + 150, cy, fontSize.body, "UI", colors.muted, lines[index], inner - 290, 17)
 		-- Try the seed in the build (Keep or Undo on the bar above the tabs).
-		if entry.seed ~= state.info.seed then
+		-- A seed giving what yours gives here changes nothing in the build: said instead of tried.
+		if entry.seed ~= state.info.seed and sameTotals(entry.totals, yours) then
+			local note = "same as yours here"
+			theme.text(cx + inner - theme.width(fontSize.small, "UI", note), cy + 3, fontSize.small, "UI", colors.faint, note)
+		elseif entry.seed ~= state.info.seed then
 			ui.compactButton(clicks, cx + inner - ui.buttonWidth("Try"), cy - 3, "Try", nil, function() trial.timelessSeed(build, state.info.item, entry.seed) end)
 		end
 		cy = cy + math.max(lineH, 28) + 12
@@ -656,6 +740,17 @@ local function drawConquerorChoice(clicks, state, x, y)
 	return y + 44
 end
 
+-- Measures the next stat's worth (one calculation per frame); true once every stat has one.
+local function measureNextStat(build, state)
+	for label, keys in pairs(state.seeds.groups) do
+		if state.statWorth[label] == nil and groupValues(keys, state.seeds.best) then
+			state.statWorth[label] = statWorth(build, filled(label, keys, state.seeds.best))
+			return false
+		end
+	end
+	return true
+end
+
 -- Draws the screen for one timeless jewel; returns what the search panel needs.
 function timeless.draw(build, entry, clicks, x, y, width)
 	local state = stateFor(build, entry)
@@ -674,11 +769,12 @@ function timeless.draw(build, entry, clicks, x, y, width)
 		theme.text(x, cy, fontSize.heading, "UI BOLD", colors.text, string.format("Reading every seed... %d%%", math.floor((seeds.progress or 0) * 100)))
 		return { summary = "Waiting for the seed check to finish.", bottom = cy + 30 }
 	end
-	if not state.picked and measuredAll(info) then
+	local statsMeasured = measureNextStat(build, state)
+	if not state.picked and measuredAll(info) and statsMeasured then
 		state.picked = defaultPicks(state)
 	end
 	if not state.picked then
-		theme.text(x, cy, fontSize.heading, "UI BOLD", colors.text, "Measuring what each passive is worth...")
+		theme.text(x, cy, fontSize.heading, "UI BOLD", colors.text, "Measuring what each passive and stat is worth...")
 		return { summary = "Waiting for the measures to finish.", bottom = cy + 30 }
 	end
 	local yours = seedTotals(info, info.seed)
@@ -686,7 +782,7 @@ function timeless.draw(build, entry, clicks, x, y, width)
 	cy = drawStats(clicks, state, yours, x, cy, width)
 	local ranking = ranked(state)
 	local search, batchSize, conquerors = query(state, ranking)
-	cy = drawResults(build, clicks, state, ranking, x, cy, width, batchSize)
+	cy = drawResults(build, clicks, state, ranking, yours, x, cy, width, batchSize)
 	local first = (state.batch - 1) * batchSize + 1
 	local last = math.min(#ranking, first + batchSize - 1)
 	local summary = "No seeds to search."

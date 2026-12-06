@@ -3,6 +3,7 @@
 -- build by changing only that one thing (the guide's assumptions, one item slot, the tree).
 
 local theme = require("reskin.theme")
+local minions = require("reskin.minions")
 local maxroll = require("reskin.maxroll")
 local mobalytics = require("reskin.mobalytics")
 local assumptions = require("reskin.assumptions")
@@ -23,7 +24,7 @@ end
 
 local function metrics(output)
 	return {
-		damage = output.CombinedDPS or output.TotalDPS or 0,
+		damage = minions.totalDamage(output),
 		defense = output.TotalEHP or 0,
 	}
 end

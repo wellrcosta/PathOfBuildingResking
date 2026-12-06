@@ -291,9 +291,19 @@ end
 -- Text wrapped to `width`, drawn from (x, y); returns the height it takes. Prefer it to
 -- ui.fit wherever the whole line matters (mods, passives, settings).
 -- `align` "CENTER_X" centres each line on x.
+-- A word wider than `width` can't wrap: the text shrinks until its longest word fits.
+local function longestWordSize(size, font, text, width)
+	for word in text:gmatch("%S+") do
+		size = ui.shrink(size, font, word, width, 9)
+	end
+	return size
+end
+
 function ui.wrapped(x, y, size, font, color, text, width, lineHeight, align)
 	lineHeight = lineHeight or size + 4
-	local lines = theme.wrap(size, font, tostring(text or ""), width)
+	text = tostring(text or "")
+	size = longestWordSize(size, font, text, width)
+	local lines = theme.wrap(size, font, text, width)
 	for index, line in ipairs(lines) do
 		theme.text(x, y + (index - 1) * lineHeight, size, font, color, line, align)
 	end
@@ -302,7 +312,9 @@ end
 
 -- The height ui.wrapped would take, to size a row before drawing it.
 function ui.wrappedHeight(size, font, text, width, lineHeight)
-	return math.max(1, #theme.wrap(size, font, tostring(text or ""), width)) * (lineHeight or size + 4)
+	lineHeight = lineHeight or size + 4
+	text = tostring(text or "")
+	return math.max(1, #theme.wrap(longestWordSize(size, font, text, width), font, text, width)) * lineHeight
 end
 
 -- The largest size up to `size` (and down to `minSize`) at which `text` fits `width`: for names

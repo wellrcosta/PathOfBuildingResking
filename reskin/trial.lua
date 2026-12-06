@@ -5,6 +5,7 @@
 
 local theme = require("reskin.theme")
 local ui = require("reskin.ui")
+local minions = require("reskin.minions")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -14,7 +15,7 @@ local BAR_HEIGHT = 44
 
 -- The numbers compared, and how each change reads.
 local COMPARED = {
-	{ "Damage", function(o) return o.CombinedDPS or o.TotalDPS end, "relative" },
+	{ "Damage", function(o) return minions.totalDamage(o) end, "relative" },
 	{ "EHP", function(o) return o.TotalEHP end, "relative" },
 	{ "Life", function(o) return o.Life end, "relative" },
 	{ "Energy shield", function(o) return o.EnergyShield end, "relative" },
@@ -22,6 +23,12 @@ local COMPARED = {
 	{ "Cold res", function(o) return o.ColdResist end, "points" },
 	{ "Lightning res", function(o) return o.LightningResist end, "points" },
 	{ "Chaos res", function(o) return o.ChaosResist end, "points" },
+	-- What a build with infinite EHP or 1 life (Chaos Inoculation) still sees change.
+	{ "Armour", function(o) return o.Armour end, "relative" },
+	{ "Evasion", function(o) return o.Evasion end, "relative" },
+	{ "Str", function(o) return o.Str end, "points" },
+	{ "Dex", function(o) return o.Dex end, "points" },
+	{ "Int", function(o) return o.Int end, "points" },
 }
 
 local current
@@ -146,9 +153,9 @@ function trial.timelessSeed(build, item, seed)
 	if not oldSeed then
 		return
 	end
-	-- The seed in its mod line ("Commissioned 40320 coins ..."), spaces around it: an imported
-	-- title can carry the same number ("Elegant Hubris 40320; 4; ...").
-	local changed = original:gsub("(%s)" .. oldSeed .. "(%s)", "%1" .. seed .. "%2")
+	-- The seed in its mod lines ("Commissioned 40320 coins ...") and in an imported title
+	-- ("Elegant Hubris 40320; 4; ..."), so the jewel's name follows a kept seed.
+	local changed = original:gsub("%f[%d]" .. oldSeed .. "%f[%D]", tostring(seed))
 	-- The tree takes a jewel's conquests when its paths are rebuilt.
 	local function useRaw(raw)
 		item:ParseRaw(raw)
