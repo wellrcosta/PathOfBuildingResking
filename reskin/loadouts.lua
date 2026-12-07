@@ -171,6 +171,7 @@ function loadouts.apply(build, step)
 		build.configTab:SetActiveConfigSet(step.config, false, true)
 	end
 	build:SyncLoadouts()
+	build.modFlag = true
 	build.buildFlag = true
 end
 

@@ -373,7 +373,11 @@ pub fn register(lua: &Lua) -> Result<()> {
         })?,
     )?;
     g.set("SetDrawLayer", lua.create_function(set_draw_layer)?)?;
-    g.set("GetDrawLayer", lua.create_function(|lua, ()| Ok(host(lua).sink.layer.1))?)?;
+    // Sub-layer first (what PoB reads), then the main layer (the reskin lifts tooltips with it).
+    g.set("GetDrawLayer", lua.create_function(|lua, ()| {
+        let (layer, sub_layer) = host(lua).sink.layer;
+        Ok((sub_layer, layer))
+    })?)?;
     g.set("SetViewport", lua.create_function(set_viewport)?)?;
     g.set("SetBlendMode", lua.create_function(|_, _: Value| Ok(()))?)?;
     g.set("SetDrawColor", lua.create_function(set_draw_color)?)?;

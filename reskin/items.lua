@@ -35,24 +35,6 @@ local RARITY_COLORS = {
 	NORMAL = colors.text,
 }
 
--- Stats compared when an item is removed: key, label, how the change is shown.
-local IMPACT_STATS = {
-	{ "CombinedDPS", "Damage", "relative", read = function(o) return minions.totalDamage(o) end },
-	{ "TotalEHP", "Effective hit pool", "relative" },
-	{ "Life", "Life", "relative" },
-	{ "EnergyShield", "Energy shield", "relative" },
-	{ "Mana", "Mana", "relative" },
-	{ "FireResist", "Fire resistance", "points" },
-	{ "ColdResist", "Cold resistance", "points" },
-	{ "LightningResist", "Lightning resistance", "points" },
-	{ "ChaosResist", "Chaos resistance", "points" },
-	{ "BlockChance", "Attack block", "points" },
-	{ "SpellBlockChance", "Spell block", "points" },
-	{ "Str", "Strength", "flat" },
-	{ "Dex", "Dexterity", "flat" },
-	{ "Int", "Intelligence", "flat" },
-}
-
 -- PoB's own slot icons (Assets/icon_*.png). PoE2 ships fewer of them: a missing one is skipped.
 local TYPE_ICONS = {
 	Bow = "icon_bow",
@@ -153,7 +135,7 @@ end
 function items.setup(build, actions, viewportFunc)
 	local itemsTab = build.itemsTab
 	local classDraw = getmetatable(itemsTab).Draw
-	state = { build = build, actions = actions, classic = false, scroll = 0, detailScroll = 0, impacts = { } }
+	state = { build = build, actions = actions, classic = false, scroll = 0, detailScroll = 0 }
 	placeEditor(itemsTab)
 	-- PoB's own screen draws in classic mode (all of it) and editor mode (its item editor only),
 	-- below the bar that leads back.
@@ -180,6 +162,12 @@ end
 local function openEditor()
 	state.editor, state.classic, state.pasted, state.editorHadItem = true, false, nil, false
 	jewels.close()
+end
+
+-- PoB's editor on one of your items (Save keeps the change).
+local function editItem(itemsTab, item)
+	itemsTab.controls.itemList:OnSelClick(0, item.id, true)
+	openEditor()
 end
 
 function items.isClassic()
@@ -286,7 +274,7 @@ end
 
 local function iconFor(slot, item)
 	local file = item and TYPE_ICONS[item.type]
-	if not file then
+	if not file and slot then
 		local name = slot.slotName:gsub(" Swap$", "")
 		file = SLOT_ICONS[name] or SLOT_ICONS[(name:gsub(" %d+$", ""))]
 	end
@@ -355,6 +343,9 @@ local function drawCard(itemsTab, slot, x, y, w, h, impacts, subtitle)
 		if isHovered then
 			state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
 		end
+	end
+	if isHovered then
+		state.underCursor = slot
 	end
 	if focus.get("item") == slot.slotName then
 		if focus.first("item-scroll") then
@@ -490,6 +481,9 @@ local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
 	end
 	if item and isHovered and not (state.runeHover and state.runeHover.item == item) then
 		state.hover = { slot = slot, item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
+	end
+	if isHovered then
+		state.underCursor = slot
 	end
 	if focus.get("item") == slot.slotName then
 		if focus.first("item-scroll") then
@@ -728,7 +722,7 @@ local function drawToolbar(itemsTab, x, y, width)
 		DrawImageQuad(nil, ax, ay, ax + 10, ay, ax + 5, ay + 6, ax + 5, ay + 6)
 	end
 	local tools = {
-		{ "All your items (" .. state.itemCount .. ")", openClassic },
+		{ "All your items (" .. state.itemCount .. ")", function() state.allItems, state.pickedItem, state.scroll = true, nil, 0 end },
 		{ "Create a rare", function() itemsTab:CraftItem(); openEditor() end },
 		{ "Browse uniques", openClassic },
 		{ "Paste an item  Ctrl+V", function() items.paste(itemsTab) end, primary = true },
@@ -749,96 +743,32 @@ local function drawToolbar(itemsTab, x, y, width)
 	return rowY + 48
 end
 
--- Ctrl+V: the item (from the game or the trade site) is read the way PoB reads a paste, then
--- shown here with what it changes in each slot it fits, instead of PoB's item editor.
-function items.paste(itemsTab)
-	local raw = Paste()
-	if not raw then
-		return
-	end
-	itemsTab:CreateDisplayItemFromRaw(raw, true)
-	local item = itemsTab.displayItem
-	itemsTab:SetDisplayItem(nil)
-	-- Text that isn't an item is ignored, as PoB does.
-	if item then
-		state.pasted = { item = item, impacts = { } }
-		state.detailScroll = 0
-		jewels.close()
-	end
-end
-
 -- Detail panel -----------------------------------------------------------------------------
 
--- Rounds half away from zero, so -100% stays -100%.
-local function round(value)
-	return value >= 0 and math.floor(value + 0.5) or -math.floor(-value + 0.5)
-end
-
-local function changeText(stat, before, change)
-	if stat[3] == "relative" then
-		return before > 0 and string.format("%+d%%", round(change / before * 100)) or theme.number(change)
-	elseif stat[3] == "points" then
-		return string.format("%+d%%", round(change))
-	end
-	return string.format("%+d", round(change))
-end
-
--- One "without it" line, or nil when the stat doesn't move. PoB returns infinite values on
--- some setups (EHP, damage): those are named rather than turned into a percentage.
-local function impactLine(stat, base, output)
-	local key = stat[1]
-	local rawBefore = stat.read and stat.read(base) or base[key]
-	local rawAfter = stat.read and stat.read(output) or output[key]
-	local beforeInfinite, afterInfinite = rawBefore == math.huge, rawAfter == math.huge
-	if beforeInfinite ~= afterInfinite then
-		return { label = stat[2], text = afterInfinite and "becomes infinite" or "no longer infinite", bad = beforeInfinite }
-	end
-	local before, after = theme.finite(rawBefore), theme.finite(rawAfter)
-	local change = after - before
-	if math.abs(change) < 0.5 then
-		return nil
-	end
-	return { label = stat[2], text = changeText(stat, before, change), bad = change < 0 }
-end
-
-local function impactOf(build, slotName)
-	local cached = state.impacts[slotName]
-	if cached and cached.revision == build.outputRevision then
-		return cached.lines
-	end
-	local calcFunc, base = build.calcsTab:GetMiscCalculator()
-	local ok, output = pcall(calcFunc, { repSlotName = slotName })
-	local lines = { }
-	for _, stat in ipairs(ok and output and IMPACT_STATS or { }) do
-		local line = impactLine(stat, base, output)
-		if line then
-			table.insert(lines, line)
-		end
-	end
-	state.impacts[slotName] = { revision = build.outputRevision, lines = lines }
-	return lines
-end
-
+-- Mod groups with the game's colors: base and explicit mods blue, the rest their own.
 local MOD_GROUPS = {
-	{ "runeModLines", "Runes" },
-	{ "enchantModLines", "Enchant" },
-	{ "scourgeModLines", "Scourge" },
-	{ "implicitModLines", "Base" },
-	{ "explicitModLines", "Mods" },
-	{ "crucibleModLines", "Crucible" },
+	{ "runeModLines", "Runes", colors.noteRune },
+	{ "enchantModLines", "Enchant", colors.modCrafted },
+	{ "scourgeModLines", "Scourge", colors.modScourge },
+	{ "implicitModLines", "Base", colors.rarityMagic },
+	{ "explicitModLines", "Mods", colors.rarityMagic },
+	{ "crucibleModLines", "Crucible", colors.modCrucible },
 }
 
-local function modTags(modLine)
-	local tags = { }
-	for _, tag in ipairs({ "crafted", "fractured", "custom", "mutated" }) do
-		if modLine[tag] then
-			table.insert(tags, tag)
+-- Mods that stand out in the game: their color, a bar beside the line and a tag.
+local MOD_KINDS = {
+	{ "crafted", colors.modCrafted },
+	{ "fractured", colors.modFractured },
+	{ "mutated", colors.modMutated },
+	{ "custom", colors.modCustom },
+}
+
+local function modKind(modLine)
+	for _, kind in ipairs(MOD_KINDS) do
+		if modLine[kind[1]] then
+			return kind
 		end
 	end
-	if modLine.extra then
-		table.insert(tags, "not used by PoB")
-	end
-	return tags
 end
 
 -- A mod line as the item has it: nil when it belongs to another variant of a unique (or PoB
@@ -851,6 +781,35 @@ local function modLineText(item, modLine)
 	return text and StripEscapes(text)
 end
 
+local MOD_LINE = 20
+
+-- PoB flags enchants as crafted too: no tag there, the group already says what they are.
+local function drawModLine(modLine, text, color, x, y, width, isEnchant)
+	local kind = modKind(modLine)
+	if isEnchant and kind and kind[1] == "crafted" then
+		kind = nil
+	end
+	local tag = kind and kind[1]:upper()
+	local tagW = tag and theme.width(fontSize.small, "UI BOLD", tag) + 14 or 0
+	if modLine.extra then
+		color, text = colors.faint, text .. "  (not used by PoB)"
+	elseif kind then
+		color = kind[2]
+	end
+	local lines = theme.wrap(fontSize.body, "UI", text, width - 12 - tagW)
+	if kind then
+		theme.rect(x, y + 1, 3, #lines * MOD_LINE - 4, kind[2], 1)
+		local px = x + width - tagW + 6
+		theme.box(px, y + 1, tagW - 6, 17, colors.well, kind[2], 4)
+		theme.text(px + (tagW - 6) / 2, y + 3, fontSize.small, "UI BOLD", kind[2], tag, "CENTER_X")
+	end
+	for _, line in ipairs(lines) do
+		theme.text(x + 12, y, fontSize.body, "UI", color, line)
+		y = y + MOD_LINE
+	end
+	return y
+end
+
 local function drawMods(item, x, y, width)
 	for _, group in ipairs(MOD_GROUPS) do
 		local lines = { }
@@ -861,16 +820,10 @@ local function drawMods(item, x, y, width)
 			end
 		end
 		if #lines > 0 then
-			theme.text(x, y, fontSize.small, "UI BOLD", colors.faint, group[2])
+			ui.sectionLabel(x, y, group[2], group[3])
 			y = y + 20
 			for _, entry in ipairs(lines) do
-				local modLine = entry.modLine
-				local tags = modTags(modLine)
-				local text = entry.text .. (#tags > 0 and (theme.esc(colors.faint) .. "  " .. table.concat(tags, ", ")) or "")
-				for _, wrapped in ipairs(theme.wrap(fontSize.body, "UI", text, width)) do
-					theme.text(x, y, fontSize.body, "UI", modLine.extra and colors.faint or colors.text, wrapped)
-					y = y + 20
-				end
+				y = drawModLine(entry.modLine, entry.text, group[3], x, y, width, group[1] == "enchantModLines")
 			end
 			y = y + 8
 		end
@@ -880,6 +833,23 @@ local function drawMods(item, x, y, width)
 		y = y + 24
 	end
 	return y
+end
+
+local HEADER_ART = 64
+
+-- The item's art framed in its rarity color, its name and base; a rule in the rarity color
+-- under them. Returns the y below.
+local function drawItemHeader(item, x, y, width)
+	local rarity = RARITY_COLORS[item.rarity] or colors.text
+	theme.rect(x, y, HEADER_ART, HEADER_ART, rarity, 9)
+	drawIcon(nil, item, x + 2, y + 2, HEADER_ART - 4)
+	local tx, textW = x + HEADER_ART + 14, width - HEADER_ART - 14
+	local ty = y + 2 + ui.wrapped(tx, y + 2, fontSize.title, "UI BOLD", rarity, itemName(item):upper(), textW, 24)
+	local info = (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or "") .. ((item.quality or 0) > 0 and ("  ·  quality " .. item.quality .. "%") or "")
+	ty = ty + 4 + ui.wrapped(tx, ty + 4, fontSize.body, "UI", colors.muted, info, textW, 18)
+	local bottom = math.max(ty, y + HEADER_ART) + 12
+	theme.rect(x, bottom, width, 2, rarity)
+	return bottom + 16
 end
 
 local DEFENCE_PROPERTIES = {
@@ -982,18 +952,20 @@ end
 -- Your other items that fit a slot, each measured in it (one per frame): what it changes on the
 -- build, and a score (damage and EHP ratios) to put the best first.
 local function swapImpact(build, slot, item)
-	local cache = state.swaps
-	if not cache or cache.slotName ~= slot.slotName or cache.revision ~= build.outputRevision then
-		cache = { slotName = slot.slotName, revision = build.outputRevision, values = { } }
-		state.swaps = cache
+	-- One cache per slot: the details and the right-click menu can measure two slots at once.
+	state.swaps = state.swaps or { }
+	local cache = state.swaps[slot.slotName]
+	if not cache or cache.revision ~= build.outputRevision then
+		cache = { revision = build.outputRevision, values = { } }
+		state.swaps[slot.slotName] = cache
 	end
 	if cache.values[item.id] ~= nil then
 		return cache.values[item.id]
 	end
-	if cache.measuredFrame == GetTime() then
+	if state.swapMeasuredFrame == GetTime() then
 		return nil
 	end
-	cache.measuredFrame = GetTime()
+	state.swapMeasuredFrame = GetTime()
 	local calcFunc, base = build.calcsTab:GetMiscCalculator()
 	local ok, output = pcall(calcFunc, jewelPreview.override(build, slot.slotName, item))
 	if not ok or not output then
@@ -1024,8 +996,12 @@ local function equippedIn(itemsTab, itemId)
 	end
 end
 
+local SWAP_ICON = 40
+
 local function drawSwapRow(build, slot, item, x, y, width)
 	local itemsTab = build.itemsTab
+	drawIcon(slot, item, x, y, SWAP_ICON)
+	x, width = x + SWAP_ICON + 10, width - SWAP_ICON - 10
 	local equipW = ui.buttonWidth("Equip")
 	local textW = width - equipW - 12
 	local cy = y + ui.wrapped(x, y, fontSize.body, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW, 18)
@@ -1056,7 +1032,7 @@ local function drawSwapRow(build, slot, item, x, y, width)
 	local bx = x + width - equipW
 	ui.drawButton(bx, y, equipW, 24, "Equip", { hovered = hovered(bx, y, equipW, 24) })
 	addButton({ x = bx, y = y, w = equipW, h = 24 }, function() state.compare = { slotName = slot.slotName, item = item } end)
-	return math.max(cy, y + 28) + 10
+	return math.max(cy, y + SWAP_ICON) + 10
 end
 
 -- A jewel's kind: timeless and cluster jewels (by size) only swap with their own kind.
@@ -1073,8 +1049,7 @@ end
 
 -- Every item of yours that can go in the slot, best for the build first once measured. A
 -- socket holding a jewel lists only jewels of that kind.
-local function drawSwaps(itemsTab, slot, x, y, width)
-	local build = itemsTab.build
+local function swapOptions(itemsTab, slot)
 	local current = itemsTab.items[slot.selItemId]
 	local kind = slot.nodeId and jewelKind(current)
 	local options = { }
@@ -1084,11 +1059,8 @@ local function drawSwaps(itemsTab, slot, x, y, width)
 			table.insert(options, item)
 		end
 	end
-	if #options == 0 then
-		local text = slot.selItemId == 0 and "None of your items fits here. Paste one with Ctrl+V, or create one." or "None of your other items fits here."
-		return y + ui.wrapped(x, y, fontSize.body, "UI", colors.muted, text, width, 20) + 10
-	end
-	local values = state.swaps and state.swaps.slotName == slot.slotName and state.swaps.values or { }
+	local cache = state.swaps and state.swaps[slot.slotName]
+	local values = cache and cache.values or { }
 	table.sort(options, function(a, b)
 		local sa, sb = values[a.id] and values[a.id].score, values[b.id] and values[b.id].score
 		if sa and sb and sa ~= sb then
@@ -1098,6 +1070,16 @@ local function drawSwaps(itemsTab, slot, x, y, width)
 		end
 		return itemName(a) < itemName(b)
 	end)
+	return options
+end
+
+local function drawSwaps(itemsTab, slot, x, y, width)
+	local build = itemsTab.build
+	local options = swapOptions(itemsTab, slot)
+	if #options == 0 then
+		local text = slot.selItemId == 0 and "None of your items fits here. Paste one with Ctrl+V, or create one." or "None of your other items fits here."
+		return y + ui.wrapped(x, y, fontSize.body, "UI", colors.muted, text, width, 20) + 10
+	end
 	theme.text(x, y, fontSize.heading, "UI BOLD", colors.text, string.format("Your items that fit here (%d)", #options))
 	y = y + 22
 	y = y + ui.wrapped(x, y, fontSize.small, "UI", colors.faint, "What each one changes in this slot, best first.", width, 16) + 8
@@ -1121,7 +1103,7 @@ local function drawActions(build, slot, item, x, y)
 	local itemsTab = build.itemsTab
 	local actions = {
 		{ "Find a better one on trade", function() findBetter(build, slot, item) end, primary = true },
-		{ "Edit", function() itemsTab.controls.itemList:OnSelClick(0, item.id, true); openEditor() end },
+		{ "Edit", function() editItem(itemsTab, item) end },
 		{ "Copy", function() Copy(item:BuildRaw():gsub("\n", "\r\n")) end },
 		{ "Unequip", function() equip(itemsTab, slot, 0) end },
 	}
@@ -1138,11 +1120,12 @@ end
 
 -- A pasted item ------------------------------------------------------------------------------
 
--- The slots a pasted item fits: gear slots, and jewel sockets you have allocated.
-local function pastedSlots(build, item)
+-- The slots an item fits: gear slots, and jewel sockets you have allocated.
+local function fittingSlots(build, item)
 	local list = { }
 	for _, slot in ipairs(build.itemsTab.orderedSlots or { }) do
-		local reachable = not slot.nodeId or build.spec.allocNodes[slot.nodeId]
+		-- Gear slots the build shows (no hidden third ring), and allocated jewel sockets.
+		local reachable = slot.nodeId and build.spec.allocNodes[slot.nodeId] or not slot.nodeId and isVisible(build.itemsTab, slot)
 		if reachable and not slot.slotName:find("Swap") and build.itemsTab:IsItemValidForSlot(item, slot.slotName) then
 			table.insert(list, slot)
 		end
@@ -1165,25 +1148,63 @@ local function pastedSlots(build, item)
 	return list
 end
 
--- What the item changes in a slot, measured one slot per frame: { parts } or false.
-local function pastedImpact(build, slotName)
-	local pasted = state.pasted
-	if pasted.impacts[slotName] ~= nil then
-		return pasted.impacts[slotName]
+-- What the compared item changes in a slot, measured one slot per frame: { parts } or false.
+local function slotImpact(build, cmp, slotName)
+	if cmp.impactRevision ~= build.outputRevision then
+		cmp.impacts, cmp.impactRevision = { }, build.outputRevision
 	end
-	if pasted.measuredFrame == GetTime() then
+	if cmp.impacts[slotName] ~= nil then
+		return cmp.impacts[slotName]
+	end
+	if cmp.measuredFrame == GetTime() then
 		return nil
 	end
-	pasted.measuredFrame = GetTime()
+	cmp.measuredFrame = GetTime()
 	local calcFunc, base = build.calcsTab:GetMiscCalculator()
-	local ok, output = pcall(calcFunc, jewelPreview.override(build, slotName, pasted.item))
-	pasted.impacts[slotName] = ok and output and trial.compare(base, output) or false
-	return pasted.impacts[slotName]
+	local ok, output = pcall(calcFunc, jewelPreview.override(build, slotName, cmp.item))
+	cmp.impacts[slotName] = ok and output and trial.compare(base, output) or false
+	return cmp.impacts[slotName]
+end
+
+-- Ctrl+V: the item (from the game or the trade site) is read the way PoB reads a paste, then
+-- compared side by side in the first slot it fits (the others one click away). An item no slot
+-- takes is shown in the details instead, to add or edit.
+function items.paste(itemsTab)
+	local raw = Paste()
+	if not raw then
+		return
+	end
+	itemsTab:CreateDisplayItemFromRaw(raw, true)
+	local item = itemsTab.displayItem
+	itemsTab:SetDisplayItem(nil)
+	-- Text that isn't an item is ignored, as PoB does.
+	if not item then
+		return
+	end
+	jewels.close()
+	state.menu = nil
+	local slots = fittingSlots(itemsTab.build, item)
+	if #slots > 0 then
+		state.pasted = nil
+		state.compare = { slotName = slots[1].slotName, item = item, pasted = true }
+	else
+		state.pasted = { item = item }
+		state.detailScroll = 0
+	end
 end
 
 -- A fresh copy for each Try or Add: the pasted item stays as it was.
 local function pastedCopy()
 	return theme.newControl("Item", state.pasted.item:BuildRaw())
+end
+
+local function slotIn(list, slot)
+	for _, other in ipairs(list) do
+		if other == slot then
+			return true
+		end
+	end
+	return false
 end
 
 -- A tree socket is named after the closest notable (an allocated one when there is one).
@@ -1215,54 +1236,15 @@ local function slotLabel(build, slot)
 	return slot.label or slot.slotName
 end
 
-local function drawPastedSlot(build, slot, x, y, width)
-	local itemsTab = build.itemsTab
-	local current = itemsTab.items[slot.selItemId]
-	local equipW = ui.buttonWidth("Equip")
-	local textW = width - equipW - 12
-	theme.text(x, y, fontSize.body, "UI BOLD", colors.text, slotLabel(build, slot))
-	local cy = y + 20
-	cy = cy + ui.wrapped(x, cy, fontSize.body, "UI", colors.faint, current and ("instead of " .. itemName(current)) or "empty now", textW, 17)
-	local cx = x
-	if changesTree(state.pasted.item) then
-		cy = cy + ui.wrapped(x, cy, fontSize.body, "UI", colors.muted, "Changes passives in the tree: Equip to compare them.", textW, 17)
-	else
-		local impact = pastedImpact(build, slot.slotName)
-		if impact == nil then
-			theme.text(x, cy, fontSize.body, "UI", colors.faint, "measuring...")
-			cy = cy + 18
-		elseif not impact or #impact == 0 then
-			theme.text(x, cy, fontSize.body, "UI", colors.faint, impact and "no change to your numbers" or "can't be measured here")
-			cy = cy + 18
-		else
-			for _, part in ipairs(impact) do
-				local w = theme.width(fontSize.body, "UI BOLD", part.label) + 12
-				if cx + w > x + textW then
-					cx, cy = x, cy + 18
-				end
-				theme.text(cx, cy, fontSize.body, "UI BOLD", part.good and colors.good or colors.bad, part.label)
-				cx = cx + w
-			end
-			cy = cy + 18
-		end
-	end
-	local bx = x + width - equipW
-	ui.drawButton(bx, y, equipW, 24, "Equip", { hovered = hovered(bx, y, equipW, 24) })
-	clicks:add({ x = bx, y = y, w = equipW, h = 24 }, function()
-		state.compare = { slotName = slot.slotName, item = state.pasted.item, pasted = true }
-	end)
-	return cy + 12
-end
-
+-- A pasted item no slot of the build takes (a jewel without an allocated socket, gear for
+-- another class): keep it in your items or edit it.
 local function drawPasted(build, width)
-	local pasted, itemsTab = state.pasted, build.itemsTab
-	local item = pasted.item
+	local item, itemsTab = state.pasted.item, build.itemsTab
 	local inner = width - PAD * 2
 	local cx, cy = PAD, 20 - state.detailScroll
 	theme.text(cx, cy, fontSize.body, "UI", colors.faint, "Pasted item (Ctrl+V)")
-	cy = cy + 18 + ui.wrapped(cx, cy + 18, fontSize.title, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item):upper(), inner, 26)
-	theme.text(cx, cy + 4, fontSize.body, "UI", colors.muted, (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or ""))
-	cy = cy + 30
+	cy = drawItemHeader(item, cx, cy + 24, inner)
+	cy = cy + ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, "No slot of your build takes this item (a jewel needs an allocated socket).", inner, 18) + 12
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, cy, "Close", false, function() state.pasted = nil end) + 8
 	bx = bx + ui.button(clicks, bx, cy, "Add to your items", false, function()
@@ -1274,23 +1256,143 @@ local function drawPasted(build, width)
 		itemsTab:SetDisplayItem(item)
 		openEditor()
 	end)
-	cy = cy + 48
-	theme.text(cx, cy, fontSize.heading, "UI BOLD", colors.text, "Where it fits, and what it changes")
-	cy = cy + 28
-	local slots = pastedSlots(build, item)
-	if #slots == 0 then
-		cy = cy + ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, "No slot of your build takes this item (a jewel needs an allocated socket).", inner, 18) + 8
-	end
-	for _, slot in ipairs(slots) do
-		cy = drawPastedSlot(build, slot, cx, cy, inner)
-	end
-	cy = drawProperties(build, item, cx, cy + 8, inner) + 6
+	cy = drawProperties(build, item, cx, cy + 56, inner) + 6
 	return drawMods(item, cx, cy, inner)
+end
+
+-- All your items ------------------------------------------------------------------------------
+-- Every item in the build as cards grouped by where it goes; click one for its details.
+
+local CATEGORY_ORDER = { "Weapons", "Off-hands", "Helmet", "Body Armour", "Gloves", "Boots", "Amulet", "Ring", "Belt", "Flask", "Charm", "Tincture", "Jewel" }
+local OFF_HANDS = { Shield = true, Quiver = true, Focus = true }
+
+local function itemCategory(item)
+	if item.base and item.base.weapon then
+		return "Weapons"
+	elseif OFF_HANDS[item.type] then
+		return "Off-hands"
+	elseif item.type and item.type:find("Flask") then
+		return "Flask"
+	end
+	return item.type or "Other"
+end
+
+local CATEGORY_RANK = { }
+for index, name in ipairs(CATEGORY_ORDER) do
+	CATEGORY_RANK[name] = index
+end
+
+local function itemCategories(itemsTab)
+	local byName, list = { }, { }
+	for _, itemId in ipairs(itemsTab.itemOrderList) do
+		local item = itemsTab.items[itemId]
+		if item then
+			local name = itemCategory(item)
+			if not byName[name] then
+				byName[name] = { name = name, items = { } }
+				table.insert(list, byName[name])
+			end
+			table.insert(byName[name].items, item)
+		end
+	end
+	table.sort(list, function(a, b)
+		local ra, rb = CATEGORY_RANK[a.name] or 99, CATEGORY_RANK[b.name] or 99
+		if ra ~= rb then
+			return ra < rb
+		end
+		return a.name < b.name
+	end)
+	return list
+end
+
+local function drawItemCard(itemsTab, item, x, y, w, h)
+	local selected = state.pickedItem == item.id
+	local isHovered = hovered(x, y, w, h)
+	theme.box(x, y, w, h, selected and colors.tile or isHovered and colors.raised or colors.panel, selected and colors.accent or colors.line, 10)
+	drawIcon(nil, item, x + 10, y + (h - ICON_SIZE) / 2, ICON_SIZE)
+	local tx = x + 18 + ICON_SIZE
+	local textW = w - (tx - x) - 12
+	ui.fitted(tx, y + 13, fontSize.heading, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW, nil, true)
+	local where = equippedIn(itemsTab, item.id)
+	ui.fitted(tx, y + h - 28, fontSize.body, "UI", where and colors.good or colors.muted, where and ("Equipped: " .. where) or (item.baseName or ""), textW)
+	if isHovered then
+		state.hover = { item = item, x = x + clicks.dx, y = y + clicks.dy, w = w, h = h }
+	end
+	addButton({ x = x, y = y, w = w, h = h }, function()
+		state.pickedItem, state.detailScroll = item.id, 0
+	end)
+end
+
+local function drawAllItems(itemsTab, x, y, width, columns)
+	local cardW = (width - GAP * (columns - 1)) / columns
+	for _, category in ipairs(itemCategories(itemsTab)) do
+		theme.text(x, y, fontSize.value, "UI BOLD", colors.text, string.format("%s (%d)", category.name, #category.items))
+		y = y + 30
+		for index, item in ipairs(category.items) do
+			local column, row = (index - 1) % columns, math.floor((index - 1) / columns)
+			drawItemCard(itemsTab, item, x + column * (cardW + GAP), y + row * (CARD_HEIGHT + GAP), cardW, CARD_HEIGHT)
+		end
+		y = y + math.ceil(#category.items / columns) * (CARD_HEIGHT + GAP) + 16
+	end
+	return y
+end
+
+local function drawAllItemsToolbar(x, y, width)
+	local w = ui.button(clicks, x, y, "< Equipped items", false, function() state.allItems, state.scroll = false, 0 end)
+	theme.text(x + w + 16, y + 8, fontSize.heading, "UI BOLD", colors.text, string.format("All your items (%d)", state.itemCount))
+	local label = "PoB's item list"
+	ui.button(clicks, x + width - ui.buttonWidth(label), y, label, false, openClassic)
+	return y + 48
+end
+
+-- The first slot to compare an item in: one it fits that doesn't hold it already.
+local function firstFreeSlot(build, item)
+	local slots = fittingSlots(build, item)
+	for _, slot in ipairs(slots) do
+		if slot.selItemId ~= item.id then
+			return slot
+		end
+	end
+	return slots[1]
+end
+
+local function drawPickedItem(build, width)
+	local itemsTab = build.itemsTab
+	local item = itemsTab.items[state.pickedItem or -1]
+	local inner = width - PAD * 2
+	local cx, cy = PAD, 20 - state.detailScroll
+	if not item then
+		theme.text(cx, cy, fontSize.heading, "UI BOLD", colors.text, "Pick an item")
+		theme.text(cx, cy + 28, fontSize.body, "UI", colors.muted, "Click a card to see the item and where it fits.")
+		return cy + 60
+	end
+	local where = equippedIn(itemsTab, item.id)
+	theme.text(cx, cy, fontSize.body, "UI", where and colors.good or colors.faint, where and ("Equipped: " .. where) or "Not equipped")
+	cy = drawItemHeader(item, cx, cy + 24, inner)
+	cy = drawProperties(build, item, cx, cy, inner) + 6
+	cy = drawMods(item, cx, cy, inner)
+	cy = drawSockets(item, cx, cy)
+	local slot = firstFreeSlot(build, item)
+	local bx = cx
+	if slot then
+		bx = bx + ui.button(clicks, bx, cy + 6, "Equip / compare", true, function()
+			state.compare = { slotName = slot.slotName, item = item }
+		end) + 8
+	end
+	bx = bx + ui.button(clicks, bx, cy + 6, "Edit", false, function() editItem(itemsTab, item) end) + 8
+	ui.button(clicks, bx, cy + 6, "Copy", false, function() Copy(item:BuildRaw():gsub("\n", "\r\n")) end)
+	cy = cy + 50
+	if not slot then
+		cy = cy + ui.wrapped(cx, cy, fontSize.body, "UI", colors.muted, "No slot of your build takes it (a jewel needs an allocated socket).", inner, 18)
+	end
+	return cy + 10
 end
 
 local function drawDetailContent(build, width)
 	if state.pasted then
 		return drawPasted(build, width)
+	elseif state.allItems then
+		return drawPickedItem(build, width)
 	end
 	local itemsTab = build.itemsTab
 	local slot = itemsTab.slots[state.selected or ""]
@@ -1312,22 +1414,8 @@ local function drawDetailContent(build, width)
 		end
 		return drawSwaps(itemsTab, slot, cx, cy + 64, inner)
 	end
-	theme.text(cx, cy + 20, fontSize.title, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item):upper())
-	local info = (item.baseName or "") .. (item.itemLevel and ("  ·  item level " .. item.itemLevel) or "") .. ((item.quality or 0) > 0 and ("  ·  quality " .. item.quality .. "%") or "")
-	theme.text(cx, cy + 50, fontSize.body, "UI", colors.muted, info)
-	cy = drawProperties(build, item, cx, cy + 78, inner) + 6
-	local lines = impactOf(build, slot.slotName)
-	if #lines > 0 then
-		theme.box(cx - 4, cy - 6, inner + 8, 34 + #lines * 22, colors.panel, colors.line, theme.radius.card)
-		theme.text(cx + 8, cy + 2, fontSize.body, "UI BOLD", colors.text, "Without it")
-		cy = cy + 28
-		for _, line in ipairs(lines) do
-			theme.text(cx + 8, cy, fontSize.body, "UI", colors.muted, line.label)
-			theme.text(cx + inner - 8, cy, fontSize.body, "UI BOLD", line.bad and colors.bad or colors.good, line.text, "RIGHT_X")
-			cy = cy + 22
-		end
-		cy = cy + 20
-	end
+	cy = drawItemHeader(item, cx, cy + 24, inner)
+	cy = drawProperties(build, item, cx, cy, inner) + 6
 	cy = drawMods(item, cx, cy, inner)
 	if runes.applies(item) then
 		cy = runes.draw(build, clicks, slot.slotName, item, cx, cy, inner)
@@ -1507,6 +1595,72 @@ local function drawPassiveChanges(passives, cx, y, width)
 	return y
 end
 
+-- Slots the compared item can go in: where it fits, less those already holding it.
+local function compareSlots(build, cmp)
+	local itemsTab = build.itemsTab
+	local list = { }
+	for _, slot in ipairs(fittingSlots(build, cmp.item)) do
+		if slot.slotName == cmp.slotName or slot.selItemId ~= cmp.item.id then
+			table.insert(list, slot)
+		end
+	end
+	local current = itemsTab.slots[cmp.slotName]
+	if current and not slotIn(list, current) then
+		table.insert(list, 1, current)
+	end
+	return list
+end
+
+local function impactSummary(build, cmp, slotName)
+	if changesTree(cmp.item) then
+		return nil
+	end
+	local impact = slotImpact(build, cmp, slotName)
+	if impact == nil then
+		return "measuring...", colors.faint
+	elseif not impact then
+		return "can't be measured", colors.faint
+	elseif #impact == 0 then
+		return "no change", colors.faint
+	end
+	return impact[1].label, impact[1].good and colors.good or colors.bad
+end
+
+-- One tab per slot the item fits, with the first thing it changes there; click to compare in it.
+local function drawSlotTabs(build, cmp, x, y, width)
+	cmp.slots = cmp.slots or compareSlots(build, cmp)
+	if #cmp.slots < 2 then
+		return y
+	end
+	local label = "Put it in"
+	theme.text(x, y + 14, fontSize.body, "UI", colors.muted, label)
+	local left = x + theme.width(fontSize.body, "UI", label) + 14
+	local tx, ty = left, y
+	local h = changesTree(cmp.item) and 32 or 48
+	for _, slot in ipairs(cmp.slots) do
+		local name = slotLabel(build, slot)
+		local summary, summaryColor = impactSummary(build, cmp, slot.slotName)
+		local w = math.max(theme.width(fontSize.body, "UI BOLD", name), summary and theme.width(fontSize.small, "UI BOLD", summary) or 0) + 24
+		if tx > left and tx + w > x + width then
+			tx, ty = left, ty + h + 8
+		end
+		local selected = slot.slotName == cmp.slotName
+		local isHovered = compareClicks:hovered(tx, ty, w, h)
+		theme.box(tx, ty, w, h, selected and colors.accentFill or isHovered and colors.raised or colors.tile, selected and colors.accent or colors.control, theme.radius.control)
+		theme.text(tx + 12, ty + 7, fontSize.body, "UI BOLD", selected and colors.accentText or colors.text, name)
+		if summary then
+			theme.text(tx + 12, ty + 27, fontSize.small, "UI BOLD", summaryColor, summary)
+		end
+		compareClicks:add({ x = tx, y = ty, w = w, h = h }, function()
+			if not selected then
+				cmp.slotName, cmp.revision, cmp.tipWidth, cmp.scroll = slot.slotName, nil, nil, 0
+			end
+		end)
+		tx = tx + w + 8
+	end
+	return ty + h + 14
+end
+
 local function drawCompare(build, screenW, screenH)
 	local cmp = state.compare
 	local itemsTab = build.itemsTab
@@ -1546,8 +1700,8 @@ local function drawCompare(build, screenW, screenH)
 		ui.button(compareClicks, bx, y + 12, button[1], button[2], button[3])
 		bx = bx - 8
 	end
+	local cx, cy = x + 24, drawSlotTabs(build, cmp, x + 24, y + 58, w - 48)
 	-- What the swap does to the build.
-	local cx, cy = x + 24, y + 58
 	if #cmp.parts == 0 then
 		theme.text(cx, cy, fontSize.body, "UI", colors.muted, "No change to your main numbers.")
 	end
@@ -1560,15 +1714,23 @@ local function drawCompare(build, screenW, screenH)
 		cx = cx + partW
 	end
 	local top = cy + 34
-	-- Three equal columns from the window's width: the tooltips wrap to theirs, the middle is
-	-- centred; taller content scrolls (mouse wheel) inside the window.
+	-- Tooltips wrap to a third of the window; both sides take the wider one's width, and the
+	-- three columns sit centred in the window. Taller content scrolls (mouse wheel) inside it.
 	local gap = 24
 	local colW = math.floor((w - 48 - gap * 2) / 3)
 	compareTooltips(build, cmp, colW)
-	local leftX, midX, rightX = x + 24, x + 24 + colW + gap, x + 24 + (colW + gap) * 2
-	theme.text(leftX + colW / 2, top, fontSize.body, "UI", colors.faint, "Now in the slot", "CENTER_X")
+	local rightW, rightH = cmp.otherTip:GetSize()
+	local leftW, leftH = 0, 0
+	if current then
+		leftW, leftH = cmp.currentTip:GetSize()
+	end
+	local tipW = math.min(colW, math.max(leftW, rightW))
+	local leftX = x + math.floor((w - tipW * 2 - colW - gap * 2) / 2)
+	local midX = leftX + tipW + gap
+	local rightX = midX + colW + gap
+	theme.text(leftX + tipW / 2, top, fontSize.body, "UI", colors.faint, "Now in the slot", "CENTER_X")
 	theme.text(midX + colW / 2, top, fontSize.body, "UI", colors.faint, "Between the two", "CENTER_X")
-	theme.text(rightX + colW / 2, top, fontSize.body, "UI", colors.faint, "Instead", "CENTER_X")
+	theme.text(rightX + tipW / 2, top, fontSize.body, "UI", colors.faint, "Instead", "CENTER_X")
 	top = top + 22
 	local area = { x = x + 1, y = top, w = w - 2, h = y + h - 16 - top }
 	cmp.area = area
@@ -1585,17 +1747,13 @@ local function drawCompare(build, screenW, screenH)
 	SetDrawLayer(60, 3)
 	-- A very tall viewport keeps PoB from splitting a tooltip into side columns.
 	local tall = { x = 0, y = oy, width = area.w, height = 100000 }
-	-- Each tooltip centred in its column (a short item's tooltip is narrower than the column).
-	local rightW, rightH = cmp.otherTip:GetSize()
-	local leftH = 0
+	-- Each tooltip centred in its column (a short item's tooltip is narrower than the other).
 	if current then
-		local leftW
-		leftW, leftH = cmp.currentTip:GetSize()
-		cmp.currentTip:Draw(leftX + ox + math.max(0, (colW - leftW) / 2), oy, nil, nil, tall)
+		cmp.currentTip:Draw(leftX + ox + math.max(0, (tipW - leftW) / 2), oy, nil, nil, tall)
 	else
-		theme.text(leftX + ox + colW / 2, oy, fontSize.body, "UI", colors.muted, "The slot is empty.", "CENTER_X")
+		theme.text(leftX + ox + tipW / 2, oy, fontSize.body, "UI", colors.muted, "The slot is empty.", "CENTER_X")
 	end
-	cmp.otherTip:Draw(rightX + ox + math.max(0, (colW - rightW) / 2), oy, nil, nil, tall)
+	cmp.otherTip:Draw(rightX + ox + math.max(0, (tipW - rightW) / 2), oy, nil, nil, tall)
 	SetViewport()
 	cmp.contentH = math.max(leftH, rightH, midBottom - oy) + 16
 	SetDrawLayer(0, 0)
@@ -1628,11 +1786,11 @@ local function drawRuneTooltip(build)
 end
 
 local function drawHoverTooltip(build)
-	if state.runeHover and not state.setMenuOpen then
+	if state.runeHover and not state.setMenuOpen and not state.menu then
 		return drawRuneTooltip(build)
 	end
 	local hover = state.hover
-	if not hover or state.setMenuOpen then
+	if not hover or state.setMenuOpen or state.menu then
 		return
 	end
 	state.tooltip = state.tooltip or theme.newControl("Tooltip")
@@ -1644,6 +1802,108 @@ local function drawHoverTooltip(build)
 	SetDrawLayer(1, 1)
 end
 
+-- Right-click on a slot ------------------------------------------------------------------------
+-- Trade, edit, and your other items that fit (best first): one opens the side-by-side compare,
+-- where it can be equipped or tried.
+
+local MENU_WIDTH = 340
+local MENU_ROW = 30
+local MENU_ITEM_ROW = 46
+local MENU_MAX_ITEMS = 8
+
+local function menuActions(build, slot, item)
+	local actions = {
+		{ "Find on trade", function()
+			if item then
+				findBetter(build, slot, item)
+			else
+				state.actions.findOnTrade(slot.slotName)
+			end
+		end },
+	}
+	if item then
+		table.insert(actions, { "Edit", function() editItem(build.itemsTab, item) end })
+	end
+	return actions
+end
+
+-- A highlighted row that closes the menu and runs onClick.
+local function menuRow(x, y, h, onClick)
+	if hovered(x, y, MENU_WIDTH - 8, h) then
+		theme.rect(x, y, MENU_WIDTH - 8, h, colors.raised, 6)
+	end
+	addButton({ x = x, y = y, w = MENU_WIDTH - 8, h = h }, function()
+		state.menu = nil
+		onClick()
+	end)
+end
+
+local function menuOptionRow(build, slot, item, x, y)
+	menuRow(x, y, MENU_ITEM_ROW - 4, function() state.compare = { slotName = slot.slotName, item = item } end)
+	drawIcon(slot, item, x + 6, y + 4, 34)
+	local tx, textW = x + 48, MENU_WIDTH - 68
+	ui.fitted(tx, y + 5, fontSize.body, "UI BOLD", RARITY_COLORS[item.rarity] or colors.text, itemName(item), textW)
+	local impact = not changesTree(item) and swapImpact(build, slot, item)
+	local text, color = item.baseName or "", colors.faint
+	if impact and #impact.parts > 0 then
+		text, color = impact.parts[1].label, impact.parts[1].good and colors.good or colors.bad
+	elseif impact == nil and not changesTree(item) then
+		text = "measuring..."
+	end
+	ui.fitted(tx, y + 23, fontSize.small, "UI BOLD", color, text, textW)
+end
+
+local function menuHeight(actionCount, shown, more)
+	return 40 + actionCount * MENU_ROW + 40 + math.max(shown * MENU_ITEM_ROW, 24) + (more > 0 and MENU_ROW or 0) + 8
+end
+
+local function drawSlotMenu(build)
+	local itemsTab = build.itemsTab
+	local slot = state.menu and itemsTab.slots[state.menu.slotName]
+	if not slot then
+		state.menu = nil
+		return
+	end
+	local item = itemsTab.items[slot.selItemId]
+	local actions = menuActions(build, slot, item)
+	local options = swapOptions(itemsTab, slot)
+	local shown = math.min(#options, MENU_MAX_ITEMS)
+	local more = #options - shown
+	local height = menuHeight(#actions, shown, more)
+	local x = math.min(state.menu.x, main.screenW - MENU_WIDTH - 8)
+	local y = math.max(8, math.min(state.menu.y, main.screenH - height - 8))
+	SetDrawLayer(5, 50)
+	-- A click anywhere else only closes the menu.
+	addButton({ x = 0, y = 0, w = main.screenW, h = main.screenH }, function() state.menu = nil end)
+	theme.box(x, y, MENU_WIDTH, height, colors.panel, colors.control, theme.radius.tile)
+	addButton({ x = x, y = y, w = MENU_WIDTH, h = height }, function() end)
+	local name = item and itemName(item) or ("Empty " .. slotLabel(build, slot))
+	ui.fitted(x + 14, y + 12, fontSize.body, "UI BOLD", item and (RARITY_COLORS[item.rarity] or colors.text) or colors.faint, name, MENU_WIDTH - 28)
+	local ry = y + 40
+	for _, action in ipairs(actions) do
+		menuRow(x + 4, ry, MENU_ROW, action[2])
+		theme.text(x + 14, ry + 6, fontSize.body, "UI", colors.text, action[1])
+		ry = ry + MENU_ROW
+	end
+	theme.rect(x + 1, ry + 8, MENU_WIDTH - 2, 1, colors.divider)
+	ui.sectionLabel(x + 14, ry + 18, "Swap or compare with")
+	ry = ry + 40
+	if shown == 0 then
+		theme.text(x + 14, ry + 2, fontSize.body, "UI", colors.faint, "None of your other items fits here.")
+	end
+	for index = 1, shown do
+		menuOptionRow(build, slot, options[index], x + 4, ry)
+		ry = ry + MENU_ITEM_ROW
+	end
+	if more > 0 then
+		menuRow(x + 4, ry, MENU_ROW, function()
+			state.selected, state.detailScroll = slot.slotName, 0
+		end)
+		theme.text(x + 14, ry + 6, fontSize.body, "UI", colors.link, string.format("%d more in the details", more))
+	end
+	SetDrawLayer(1, 1)
+end
+
 function items.draw(build, viewport, gearImpact)
 	if state.build ~= build then
 		return
@@ -1651,7 +1911,7 @@ function items.draw(build, viewport, gearImpact)
 	-- Arriving from "where this number comes from": show that slot's card and details.
 	local focused = focus.get("item")
 	if focused and focus.first("item-select") then
-		state.selected, state.detailScroll, state.classic = focused, 0, false
+		state.selected, state.detailScroll, state.classic, state.allItems = focused, 0, false, false
 		jewels.close()
 	end
 	if jewels.isOpen() then
@@ -1692,20 +1952,29 @@ function items.draw(build, viewport, gearImpact)
 	local x = viewport.x + PAD
 	local width = mainW - PAD * 2
 	SetDrawLayer(1, 1)
-	local y = drawToolbar(itemsTab, x, viewport.y + 16, width)
+	local y
+	if state.allItems then
+		y = drawAllItemsToolbar(x, viewport.y + 16, width)
+	else
+		y = drawToolbar(itemsTab, x, viewport.y + 16, width)
+	end
 	local listTop = y
 	local listRect = { x = viewport.x, y = listTop, w = mainW, h = viewport.y + viewport.height - listTop }
 	SetViewport(listRect.x, listRect.y, listRect.w, listRect.h)
 	drawingIn(listRect.x, listRect.y, listRect)
-	state.hover, state.runeHover = nil, nil
+	state.hover, state.runeHover, state.underCursor = nil, nil, nil
 	local columns = width >= 1000 and 4 or width >= 700 and 3 or 2
 	local ly = 4 - state.scroll
-	ly = drawAttributes(build, PAD, ly, width)
-	local leftover
-	ly, leftover = drawDoll(itemsTab, groups, PAD, ly, width, impacts)
-	ly = drawCardGrid(itemsTab, "More gear", leftover, PAD, ly, width, columns, CARD_HEIGHT, impacts)
-	ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, columns, SMALL_CARD_HEIGHT, impacts)
-	ly = drawJewels(build, PAD, ly, width, impacts)
+	if state.allItems then
+		ly = drawAllItems(itemsTab, PAD, ly, width, columns)
+	else
+		ly = drawAttributes(build, PAD, ly, width)
+		local leftover
+		ly, leftover = drawDoll(itemsTab, groups, PAD, ly, width, impacts)
+		ly = drawCardGrid(itemsTab, "More gear", leftover, PAD, ly, width, columns, CARD_HEIGHT, impacts)
+		ly = drawCardGrid(itemsTab, "Other slots", groups.other, PAD, ly, width, columns, SMALL_CARD_HEIGHT, impacts)
+		ly = drawJewels(build, PAD, ly, width, impacts)
+	end
 	drawingIn(0, 0, nil)
 	SetViewport()
 	state.listRect = listRect
@@ -1713,6 +1982,9 @@ function items.draw(build, viewport, gearImpact)
 	drawDetail(build, viewport.x + mainW, viewport.y, DETAIL_WIDTH, viewport.height)
 	drawItemSetMenu(itemsTab, x, viewport.y + 52)
 	drawHoverTooltip(build)
+	if state.menu then
+		drawSlotMenu(build)
+	end
 	if state.compare then
 		drawCompare(build, main.screenW, main.screenH)
 	end
@@ -1770,6 +2042,15 @@ function items.input(build, inputEvents)
 			if clicked then
 				inputEvents[id] = nil
 			end
+		elseif event.type == "KeyDown" and event.key == "RIGHTBUTTON" and not state.classic then
+			local slot = state.underCursor
+			state.menu = slot and { slotName = slot.slotName, x = cursorX, y = cursorY } or nil
+			inputEvents[id] = nil
+		elseif event.type == "KeyDown" and event.key == "ESCAPE" and state.menu then
+			state.menu = nil
+			inputEvents[id] = nil
+		elseif state.menu and event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
+			inputEvents[id] = nil
 		elseif not state.classic and event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
 			local step = event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP
 			if state.listRect and inside(state.listRect, cursorX, cursorY) then
@@ -1787,6 +2068,15 @@ end
 -- Dev aid for POB_DEV_SCRIPT checks.
 function items.debugCompare(slotName, item)
 	state.compare = { slotName = slotName, item = item }
+end
+
+function items.debugMenu(slotName, x, y)
+	state.menu = { slotName = slotName, x = x, y = y }
+end
+
+function items.debugAllItems(pickFirst)
+	state.allItems = true
+	state.pickedItem = pickFirst and state.build.itemsTab.itemOrderList[1] or nil
 end
 
 function items.debugEdit()

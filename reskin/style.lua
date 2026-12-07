@@ -114,13 +114,23 @@ function style.apply()
 
 	-- PoB shades its tooltips (items, passives, gems...) at 85% opacity, which lets the screen
 	-- behind show through. What appears on hover must read clearly, so it is drawn opaque.
+	-- PoB draws them on its own layer (0), under the reskin's cards (layer 1 and up): they are
+	-- lifted to TOOLTIP_LAYER, still under the reskin's dialogs (which draw their tooltips
+	-- on their own, higher layer).
+	local TOOLTIP_LAYER = 9
 	local tooltipClass = common.classes.Tooltip
 	local rawTooltipDraw = tooltipClass and tooltipClass.Draw
 	if rawTooltipDraw then
 		tooltipClass.Draw = function(...)
+			local subLayer, layer = GetDrawLayer()
+			layer = layer or 0
+			if layer < TOOLTIP_LAYER then
+				SetDrawLayer(TOOLTIP_LAYER, subLayer)
+			end
 			opaqueFills = true
 			local results = { pcall(rawTooltipDraw, ...) }
 			opaqueFills = false
+			SetDrawLayer(layer, subLayer)
 			if not results[1] then
 				error(results[2], 0)
 			end

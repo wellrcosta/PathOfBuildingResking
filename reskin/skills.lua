@@ -480,24 +480,35 @@ end
 local function drawGroupCard(build, entry, x, y, width)
 	local group = entry.group
 	local selected = build.skillsTab.displayGroup == group
-	local height = 58
+	local isMain = entry.index == build.mainSocketGroup
+	-- Heights come from the text: a long title or summary wraps and the card grows, so
+	-- nothing is drawn over the next line.
+	local titleWidth = width - 28 - (isMain and 60 or 0)
+	local title = groupTitle(build, group)
+	local titleH = ui.wrappedHeight(fontSize.heading, "UI BOLD", title, titleWidth, 20)
+	local iconsW = math.floor(width * 0.45)
+	local meta = groupMeta(build, group)
+	-- The summary goes beside the gem icons when it fits there, else on its own lines below.
+	local metaBeside = theme.width(fontSize.body, "UI", meta) <= width - 14 - iconsW - 26
+	local iconsY = y + 10 + titleH + 2
+	local metaY = metaBeside and iconsY or iconsY + 24
+	local metaH = ui.wrappedHeight(fontSize.body, "UI", meta, width - 28, 18)
+	local height = math.max(iconsY + 22, metaY + metaH) - y + 8
 	local fill = selected and colors.tile or clicks:hovered(x, y, width, height) and colors.raised or colors.panel
 	theme.box(x, y, width, height, fill, selected and colors.accent or colors.line, theme.radius.tile)
-	local titleWidth = width - 28
-	if entry.index == build.mainSocketGroup then
+	if isMain then
 		theme.box(x + width - 62, y + 10, 50, 20, colors.accentFill, colors.accent, theme.radius.control)
 		theme.text(x + width - 37, y + 12, fontSize.small, "UI BOLD", colors.accentText, "Main", "CENTER_X")
-		titleWidth = titleWidth - 60
 	end
-	ui.fitted(x + 14, y + 10, fontSize.heading, "UI BOLD", group.enabled and colors.text or colors.faint, groupTitle(build, group), titleWidth)
+	ui.wrapped(x + 14, y + 10, fontSize.heading, "UI BOLD", group.enabled and colors.text or colors.faint, title, titleWidth, 20)
 	-- One icon per gem (its art; a dot in its color until the art is there): supports smaller.
-	-- At most about half the card: the rest is for the group's summary, kept on one line.
+	-- At most about half the card when the summary sits beside them.
 	local dx = x + 14
-	local iconsEnd = x + 14 + math.floor(width * 0.45)
+	local iconsEnd = x + 14 + (metaBeside and iconsW or width - 28)
 	for index, gem in ipairs(group.gemList) do
 		if dx + 20 > iconsEnd and index < #group.gemList then
 			local more = "+" .. (#group.gemList - index + 1)
-			theme.text(dx, y + 33, fontSize.small, "UI", colors.faint, more)
+			theme.text(dx, iconsY + 3, fontSize.small, "UI", colors.faint, more)
 			dx = dx + theme.width(fontSize.small, "UI", more)
 			break
 		end
@@ -505,13 +516,17 @@ local function drawGroupCard(build, entry, x, y, width)
 		local image = art.gem(gem.gemData and gem.gemData.name or gem.nameSpec)
 		local size = image and (support and 16 or 20) or (support and 8 or 12)
 		if image then
-			art.draw(image, dx, y + 40 - size / 2, size, size)
+			art.draw(image, dx, iconsY + 10 - size / 2, size, size)
 		else
-			theme.rect(dx, y + 40 - size / 2, size, size, gemColor(gem), size / 2)
+			theme.rect(dx, iconsY + 10 - size / 2, size, size, gemColor(gem), size / 2)
 		end
 		dx = dx + size + 5
 	end
-	ui.fitted(dx + 6, y + 33, fontSize.body, "UI", colors.muted, groupMeta(build, group), x + width - dx - 20)
+	if metaBeside then
+		theme.text(dx + 6, metaY + 1, fontSize.body, "UI", colors.muted, meta)
+	else
+		ui.wrapped(x + 14, metaY, fontSize.body, "UI", colors.muted, meta, width - 28, 18)
+	end
 	clicks:add({ x = x, y = y, w = width, h = height }, function()
 		selectGroup(build, group)
 	end)
@@ -568,6 +583,7 @@ local function drawHeader(build, group, x, y, width)
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
 		build.mainSocketGroup = index
+		build.modFlag = true
 		build.buildFlag = true
 	end) + 8
 	if not group.source then

@@ -335,6 +335,7 @@ local function buildInfo(build, output)
 			label = "Use " .. (better.minionName or better.skillName),
 			onClick = function()
 				build.mainSocketGroup = better.index
+				build.modFlag = true
 				build.buildFlag = true
 			end,
 		})
@@ -593,6 +594,7 @@ local function drawOverview(build, output)
 	local actions = {
 		setMainSkill = function(index)
 			build.mainSocketGroup = index
+			build.modFlag = true
 			build.buildFlag = true
 		end,
 		openAssumptions = function() build.viewMode = "CONFIG" end,

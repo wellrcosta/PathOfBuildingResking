@@ -76,6 +76,13 @@ return {
 	rarityRare = "FDE047",
 	rarityUnique = "E0A66C",
 	rarityRelic = "7FE0A8",
+	-- Item mod kinds, as PoB and the game color them.
+	modCrafted = "B8DAF1",
+	modFractured = "A29160",
+	modCustom = "5CF0BB",
+	modMutated = "CD2285",
+	modScourge = "FF6E25",
+	modCrucible = "FFA500",
 	socketR = "F87171",
 	socketG = "4ADE80",
 	socketB = "60A5FA",
