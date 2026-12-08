@@ -180,8 +180,7 @@ end
 
 -- Slots -------------------------------------------------------------------------------------
 
-local function groupOf(slot)
-	local name = slot.slotName
+local function groupOf(name)
 	if name:find("^Flask") then
 		return "flasks"
 	elseif name:find("^Charm") then
@@ -190,6 +189,30 @@ local function groupOf(slot)
 		return "other"
 	end
 	return "gear"
+end
+
+-- The worn piece the build would miss least: the first one to replace. Only main gear counts
+-- (flasks, charms, limbs and jewels are small by design), and nothing under 1% (often "PoB
+-- can't measure it"). Nil until every piece is measured, so the mark doesn't jump around
+-- while measuring runs, and when there is nothing to compare it with.
+function items.weakestSlot(impacts, slotNames)
+	local weakest, smallest, candidates = nil, nil, 0
+	for _, slotName in ipairs(slotNames) do
+		if groupOf(slotName) == "gear" and not slotName:find("Abyssal") then
+			local impact = impacts[slotName]
+			if not impact then
+				return nil
+			end
+			local worth = math.max(impact.damage, impact.defense)
+			if worth >= 0.01 then
+				candidates = candidates + 1
+				if not smallest or worth < smallest then
+					weakest, smallest = slotName, worth
+				end
+			end
+		end
+	end
+	return candidates >= 2 and weakest or nil
 end
 
 local function isVisible(itemsTab, slot)
@@ -207,7 +230,7 @@ local function slotGroups(itemsTab)
 	local groups = { gear = { }, flasks = { }, charms = { }, other = { } }
 	for _, slot in ipairs(itemsTab.orderedSlots) do
 		if isVisible(itemsTab, slot) then
-			table.insert(groups[groupOf(slot)], slot)
+			table.insert(groups[groupOf(slot.slotName)], slot)
 		end
 	end
 	return groups
@@ -451,6 +474,11 @@ local function drawDollSlot(itemsTab, slot, x, y, w, h, impacts, cell)
 	end
 	if item and big then
 		local loss, lossColor = lossText(impacts[slot.slotName])
+		if loss and slot.slotName == state.weakest then
+			local marked = loss .. ", weakest"
+			loss = theme.width(fontSize.small, "UI BOLD", marked) <= w - 8 and marked or loss
+			lossColor = colors.warn
+		end
 		if loss then
 			theme.fill(colors.well, 0.8)
 			DrawRoundedRect(x + 1, y + 1, w - 2, 20, 5)
@@ -1949,6 +1977,11 @@ function items.draw(build, viewport, gearImpact)
 		end
 	end
 	local impacts = gearImpact(build, names)
+	local gearNames = { }
+	for _, slot in ipairs(groups.gear) do
+		table.insert(gearNames, slot.slotName)
+	end
+	state.weakest = items.weakestSlot(impacts, gearNames)
 	local x = viewport.x + PAD
 	local width = mainW - PAD * 2
 	SetDrawLayer(1, 1)

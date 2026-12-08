@@ -540,11 +540,41 @@ function stats.input(build, inputEvents, viewport)
 	end
 end
 
--- Dev aid for POB_DEV_SCRIPT checks: open a section and the breakdown of one of its rows.
-function stats.debugSelect(sectionId, rowLabel)
-	state.sectionId = sectionId
+-- For the global finder (reskin/finder.lua): rows whose label matches, with their value.
+function stats.findRows(build, query, limit)
+	local calcsTab = build.calcsTab
+	local actor = actorOf(calcsTab)
+	local found = { }
+	for _, section in ipairs(calcsTab.sectionList) do
+		if calcsTab:CheckFlag(section) then
+			for _, block in ipairs(visibleRows(calcsTab, section)) do
+				for _, row in ipairs(block.rows) do
+					if #found >= limit then
+						return found
+					end
+					if matches(row.data.label, query) or matches(block.subSec.label, query) then
+						table.insert(found, {
+							label = StripEscapes(row.data.label),
+							group = StripEscapes(block.subSec.label or ""),
+							value = StripEscapes(cellText(actor, row.cols[1])),
+							sectionId = section.id,
+							rowLabel = row.data.label,
+						})
+					end
+				end
+			end
+		end
+	end
+	return found
+end
+
+-- Opens a section and the breakdown of one of its rows, as clicking the number does.
+function stats.open(sectionId, rowLabel)
+	state.sectionId, state.scroll = sectionId, 0
+	state.query = ""
+	state.search:SetText("")
 	local section = findSection(state.build.calcsTab, sectionId)
-	for _, block in ipairs(visibleRows(state.build.calcsTab, section)) do
+	for _, block in ipairs(section and visibleRows(state.build.calcsTab, section) or { }) do
 		for _, row in ipairs(block.rows) do
 			if row.data.label == rowLabel then
 				selectCell(row.cols[1], row, block)
@@ -552,5 +582,8 @@ function stats.debugSelect(sectionId, rowLabel)
 		end
 	end
 end
+
+-- Dev aid for POB_DEV_SCRIPT checks.
+stats.debugSelect = stats.open
 
 return stats

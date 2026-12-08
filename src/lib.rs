@@ -93,7 +93,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 43] = [
+const RESKIN_MODULES: [(&str, &str); 44] = [
     ("reskin.palette", include_str!("../reskin/palette.lua")),
     ("reskin.metrics", include_str!("../reskin/metrics.lua")),
     ("reskin.theme", include_str!("../reskin/theme.lua")),
@@ -137,6 +137,7 @@ const RESKIN_MODULES: [(&str, &str); 43] = [
     ("reskin.maxroll_poe2", include_str!("../reskin/maxroll_poe2.lua")),
     ("reskin.art_poe1", include_str!("../reskin/art_poe1.lua")),
     ("reskin.art_poe2", include_str!("../reskin/art_poe2.lua")),
+    ("reskin.finder", include_str!("../reskin/finder.lua")),
 ];
 const RESKIN_INIT: &str = include_str!("../reskin/init.lua");
 
@@ -685,6 +686,19 @@ mod tests {
             assert(trade.minimum(state.entries[1], 80) == 120 and trade.minimum(state.entries[4], 50) == 20)
             assert(trade.minimum({ value = 2 }, 80) == 2 and trade.minimum({ value = -10 }, 80) == -8)
             assert(trade.url(state):match("^https://www%.pathofexile%.com/trade/search/Standard%?q=%%7B%%22query%%22"), trade.url(state))
+            -- Focus: what the search weighs. A resistance falling off its cap always leads.
+            local hit = { losses = { damage = 0.10, defense = 0.01 } }
+            local armour = { losses = { damage = 0, defense = 0.06 } }
+            local resist = { losses = { damage = 0, defense = 0.005, uncapped = "Fire" } }
+            local charm = { unmeasured = true, weight = 0, matters = true, checked = true }
+            local focused = { item = item, entries = { hit, armour, resist, charm } }
+            trade.setFocus(focused, "balanced")
+            assert(focused.entries[1] == charm and focused.entries[2] == resist and focused.entries[3] == hit)
+            assert(hit.impact == "-10% damage" and armour.checked)
+            trade.setFocus(focused, "survival")
+            assert(focused.entries[3] == armour and hit.impact == "-1% defense" and not hit.checked)
+            trade.setFocus(focused, "damage")
+            assert(armour.impact == "no effect on your build" and not armour.checked and resist.weight == 1)
             "#,
         )
         .exec()
@@ -809,6 +823,40 @@ mod tests {
     }
 
     #[test]
+    fn items_weakest_slot() {
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        let lua_libs = Path::new(env!("CARGO_MANIFEST_DIR")).join("upstream/poe1/runtime/lua");
+        setup_shared(&lua, &lua_libs).unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
+        for (name, source) in RESKIN_MODULES {
+            preload.set(name, lua.load(source).into_function().unwrap()).unwrap();
+        }
+        lua.load(
+            r#"
+            package.loaded["Classes.TradeHelpers"] = { }
+            package.loaded["Classes.CompareBuySimilar"] = { }
+            local items = require("reskin.items")
+            local names = { "Helmet", "Gloves", "Ring 1", "Flask 1", "Belt Abyssal Socket 1" }
+            local impacts = {
+                Helmet = { damage = 0, defense = 0.40 },
+                Gloves = { damage = 0.28, defense = 0.05 },
+                ["Ring 1"] = { damage = 0.004, defense = 0.002 },
+                ["Flask 1"] = { damage = 0.02, defense = 0 },
+                ["Belt Abyssal Socket 1"] = { damage = 0.01, defense = 0 },
+            }
+            -- Flasks, abyss sockets and pieces under 1% don't count.
+            assert(items.weakestSlot(impacts, names) == "Gloves", tostring(items.weakestSlot(impacts, names)))
+            impacts.Gloves = nil
+            assert(items.weakestSlot(impacts, names) == nil, "not every piece measured yet")
+            assert(items.weakestSlot({ Helmet = { damage = 0, defense = 0.4 } }, { "Helmet" }) == nil, "nothing to compare with")
+            "#,
+        )
+        .exec()
+        .unwrap();
+    }
+
+    #[test]
     fn shell_reads_points_and_panel_rows() {
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
@@ -830,6 +878,12 @@ mod tests {
             local labels = { }
             for _, row in ipairs(rows) do table.insert(labels, row[1]) end
             assert(table.concat(labels, ",") == "Damage per second,Effective hit pool,Resistances,Spirit free", table.concat(labels, ","))
+            assert(rows[1].change == nil, "no change before a build is opened")
+            shell.rememberOpened({ CombinedDPS = 1000, TotalEHP = 2000, Life = 500 })
+            local changed = shell.panelRows({ CombinedDPS = 1250, TotalEHP = 1995, Life = 450 })
+            assert(changed[1].change == "+25%", tostring(changed[1].change))
+            assert(changed[2].change == nil, "under half a percent is not shown")
+            assert(changed[3].change == "-10%", tostring(changed[3].change))
             "#,
         )
         .exec()

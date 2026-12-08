@@ -48,6 +48,7 @@ require("reskin.buildlist").apply()
 local shell = require("reskin.shell")
 local popover = require("reskin.popover")
 local stats = require("reskin.stats")
+local finder = require("reskin.finder")
 local itemsView = require("reskin.items")
 local skillsView = require("reskin.skills")
 local assumptionsView = require("reskin.assumptions_tab")
@@ -125,8 +126,10 @@ local function gear(build)
 		table.insert(slotNames, piece.slotName)
 	end
 	local impact = gearImpact(build, slotNames)
+	local weakest = itemsView.weakestSlot(impact, slotNames)
 	for _, piece in ipairs(list) do
 		piece.impact = impact[piece.slotName]
+		piece.weakest = piece.slotName == weakest
 	end
 	return list
 end
@@ -555,6 +558,7 @@ local revisionBase = 0
 local originalInit = buildMode.Init
 function buildMode:Init(...)
 	originalInit(self, ...)
+	shell.rememberOpened(self.calcsTab.mainOutput)
 	revisionBase = revisionBase + REVISION_STEP
 	self.outputRevision = self.outputRevision + revisionBase
 	self.viewMode = "OVERVIEW"
@@ -751,6 +755,18 @@ local function drawGearTooltip(build)
 	end
 end
 
+-- Ctrl+F opens the global finder on every screen (it takes over PoB's per-tab Ctrl+F; their
+-- search fields stay).
+local function ctrlF(inputEvents)
+	for id, event in ipairs(inputEvents) do
+		if event.type == "KeyDown" and event.key == "f" and IsKeyDown("CTRL") then
+			inputEvents[id] = nil
+			return true
+		end
+	end
+	return false
+end
+
 local lastView
 local originalOnFrame = buildMode.OnFrame
 function buildMode:OnFrame(inputEvents)
@@ -761,8 +777,13 @@ function buildMode:OnFrame(inputEvents)
 		main.reskinNextView = nil
 	end
 	popover.beginFrame()
+	if not dialog and not finder.isOpen() and ctrlF(inputEvents) then
+		finder.open(self)
+	end
 	if dialog then
 		handleDialogInput(inputEvents)
+	elseif finder.isOpen() then
+		finder.input(inputEvents)
 	else
 		popover.input(self, inputEvents)
 		shell.input(inputEvents)
@@ -864,6 +885,12 @@ function buildMode:OnFrame(inputEvents)
 		if not ok then
 			reportError("Sources popover", err)
 		end
+	end
+	local found, findErr = pcall(finder.draw)
+	if not found then
+		finder.close()
+		SetViewport()
+		reportError("Find", findErr)
 	end
 	if dialog then
 		local drawn, dialogResult = pcall(trade.draw, dialog, main.screenW, main.screenH)

@@ -521,27 +521,75 @@ local function poolText(output, pool)
 	return free and total and string.format("%s of %s", theme.number(free), theme.number(total))
 end
 
+-- The build's headline damage: the minions' on minion builds, as on the Overview.
+local function headlineDamage(output)
+	local damage = output.CombinedDPS or output.TotalDPS
+	local minion = type(output.Minion) == "table" and (output.Minion.CombinedDPS or output.Minion.TotalDPS)
+	if minion and minion > (damage or 0) then
+		return minion, true
+	end
+	return damage, false
+end
+
+-- The numbers the build had when it was opened; the panel shows how far each one has moved.
+local function trackedValues(output)
+	return {
+		damage = headlineDamage(output),
+		ehp = output.TotalEHP,
+		life = output.Life,
+		energyShield = output.EnergyShield,
+	}
+end
+
+function shell.rememberOpened(output)
+	state.opened = trackedValues(output or { })
+end
+
+-- Under half a percent is PoB's averaging moving, not an edit.
+local MIN_CHANGE = 0.005
+
+-- "+12%" / "-3.4%" since the build was opened, or nil when it hasn't moved.
+local function changeText(name, now)
+	if not state.opened then
+		return nil
+	end
+	local change = -theme.loss(state.opened[name], now[name])
+	if math.abs(change) < MIN_CHANGE then
+		return nil
+	end
+	local percent = change * 100
+	-- One decimal under 10% (decided after rounding, so -9.99 reads "-10%").
+	local text = string.format("%+.1f%%", percent)
+	if math.abs(percent) >= 9.95 then
+		text = string.format("%+.0f%%", percent)
+	end
+	return text, change > 0 and colors.good or colors.bad
+end
+
 local function panelRows(output)
 	local rows = { }
-	local function add(label, value, key)
+	local now = trackedValues(output)
+	local function add(label, value, key, tracked)
 		if type(value) == "table" then
 			table.insert(rows, { label, segments = value })
 		elseif value then
-			table.insert(rows, { label, segments = { segment(value, key) } })
+			local change, changeColor
+			if tracked then
+				change, changeColor = changeText(tracked, now)
+			end
+			table.insert(rows, { label, segments = { segment(value, key) }, change = change, changeColor = changeColor })
 		end
 	end
-	local damage = output.CombinedDPS or output.TotalDPS
-	-- Minion builds: the minions' damage, as on the Overview.
-	local minion = type(output.Minion) == "table" and (output.Minion.CombinedDPS or output.Minion.TotalDPS)
-	if minion and minion > (damage or 0) then
-		add("Minion damage per second", theme.number(minion), "MinionDamage")
+	local damage, fromMinions = headlineDamage(output)
+	if fromMinions then
+		add("Minion damage per second", theme.number(damage), "MinionDamage", "damage")
 	else
-		add("Damage per second", damage and theme.number(damage), "Damage")
+		add("Damage per second", damage and theme.number(damage), "Damage", "damage")
 	end
 	add("Crit chance", output.CritChance and theme.percent(output.CritChance), "CritChance")
-	add("Effective hit pool", output.TotalEHP and theme.number(output.TotalEHP), "EHP")
-	add("Life", output.Life and theme.number(output.Life), "Life")
-	add("Energy shield", output.EnergyShield and output.EnergyShield > 0 and theme.number(output.EnergyShield), "EnergyShield")
+	add("Effective hit pool", output.TotalEHP and theme.number(output.TotalEHP), "EHP", "ehp")
+	add("Life", output.Life and theme.number(output.Life), "Life", "life")
+	add("Energy shield", output.EnergyShield and output.EnergyShield > 0 and theme.number(output.EnergyShield), "EnergyShield", "energyShield")
 	-- Fire / cold / lightning / chaos: chaos sits with the others, it matters as much.
 	add("Resistances", resistSegments(output))
 	add("Block", output.BlockChance and joined({
@@ -561,14 +609,15 @@ end
 local ROW_STEP = 24
 local VALUE_SIZE = fontSize.body
 
--- Draws segments right-aligned at `right`; keyed ones become hover areas.
+-- Draws segments right-aligned at `right`; keyed ones become hover areas. Returns the left edge.
 local function drawSegments(segments, right, y)
 	local width = 0
 	for _, part in ipairs(segments) do
 		part.width = theme.width(VALUE_SIZE, "UI BOLD", part.text)
 		width = width + part.width
 	end
-	local x = right - width
+	local left = right - width
+	local x = left
 	for _, part in ipairs(segments) do
 		theme.text(x, y, VALUE_SIZE, "UI BOLD", part.color, part.text)
 		if part.key then
@@ -576,6 +625,7 @@ local function drawSegments(segments, right, y)
 		end
 		x = x + part.width
 	end
+	return left
 end
 
 local function sectionTitle(x, y, text)
@@ -676,10 +726,19 @@ local function drawPanel(build)
 	local _, rowY = build.controls.statBoxAnchor:GetPos()
 	rowY = rowY + 14
 	local output = build.calcsTab.mainOutput or { }
+	local changed = false
 	for _, row in ipairs(panelRows(output)) do
 		theme.text(left, rowY, VALUE_SIZE, "UI", colors.muted, row[1])
-		drawSegments(row.segments, left + inner, rowY)
+		local valueLeft = drawSegments(row.segments, left + inner, rowY)
+		if row.change then
+			theme.text(valueLeft - 8, rowY + 2, fontSize.small, "UI BOLD", row.changeColor, row.change, "RIGHT_X")
+			changed = true
+		end
 		rowY = rowY + ROW_STEP
+	end
+	if changed then
+		theme.text(left, rowY, fontSize.small, "UI", colors.faint, "Coloured %: change since you opened the build")
+		rowY = rowY + ROW_STEP - 4
 	end
 	rowY = drawWarnings(build, left, rowY + 4, inner) + 18
 	-- The app controls (Options, About...) take the panel's bottom; sections that don't fit

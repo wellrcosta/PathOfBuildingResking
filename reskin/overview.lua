@@ -805,7 +805,11 @@ local function drawGear(model, x, y, w, buttons, actions)
 			local isDamage = impact.damage >= impact.defense
 			local share = math.floor((isDamage and impact.damage or impact.defense) * 100 + 0.5)
 			local label = string.format("-%d%% %s", share, isDamage and "dmg" or "def")
-			theme.text(ix + inner, cy + 7, fontSize.body, "UI BOLD", share >= 20 and colors.bad or colors.muted, label, "RIGHT_X")
+			local labelColor = share >= 20 and colors.bad or colors.muted
+			if piece.weakest then
+				label, labelColor = "weakest  " .. label, colors.warn
+			end
+			theme.text(ix + inner, cy + 7, fontSize.body, "UI BOLD", labelColor, label, "RIGHT_X")
 			impactW = theme.width(fontSize.body, "UI BOLD", label) + 10
 		end
 		local name = ui.fit(fontSize.body, "UI", piece.name, inner - labelW - impactW)

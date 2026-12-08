@@ -99,7 +99,50 @@ local function withoutEntry(item, entry)
 	return copy
 end
 
--- Fills entry.impact / entry.matters by recalculating the build without each entry's mods.
+-- What the search weighs: damage, survival (effective hit pool), or whichever the build
+-- loses more of.
+local FOCUSES = { { id = "damage", label = "Damage" }, { id = "balanced", label = "Balanced" }, { id = "survival", label = "Survival" } }
+
+local function lossLabel(loss, what)
+	return string.format("-%d%% %s", math.floor(loss * 100 + 0.5), what)
+end
+
+-- Weight and label of a measured entry for a focus. A resistance falling off its cap always
+-- comes first: it is a hard requirement, whatever the search weighs.
+local function weighEntry(entry, focus)
+	local losses = entry.losses
+	local damage = focus == "survival" and 0 or losses.damage
+	local defense = focus == "damage" and 0 or losses.defense
+	if losses.uncapped then
+		entry.impact, entry.weight = losses.uncapped:lower() .. " resistance drops below cap", 1
+	elseif damage >= defense and damage >= 0.005 then
+		entry.impact, entry.weight = lossLabel(damage, "damage"), damage
+	elseif defense >= 0.005 then
+		entry.impact, entry.weight = lossLabel(defense, "defense"), defense
+	else
+		entry.impact, entry.weight = "no effect on your build", 0
+	end
+	entry.matters = entry.weight >= MATTERS
+	entry.checked = entry.matters
+end
+
+-- Re-weighs the measured entries for a focus and orders them; the ones PoB can't calculate
+-- stay first (the player's call).
+local function applyFocus(entries, focus)
+	for _, entry in ipairs(entries) do
+		if entry.losses then
+			weighEntry(entry, focus)
+		end
+	end
+	table.sort(entries, function(a, b)
+		if (a.unmeasured or false) ~= (b.unmeasured or false) then
+			return a.unmeasured == true
+		end
+		return a.weight > b.weight
+	end)
+end
+
+-- Fills entry.losses by recalculating the build without each entry's mods.
 local function measure(build, slotName, item, entries)
 	local calcFunc, baseOutput = build.calcsTab:GetMiscCalculator()
 	local baseDamage, baseDefense = outputScore(baseOutput)
@@ -110,30 +153,21 @@ local function measure(build, slotName, item, entries)
 		end)
 		if ok and output then
 			local damage, defense = outputScore(output)
-			local damageLoss = baseDamage > 0 and 1 - damage / baseDamage or 0
-			local defenseLoss = baseDefense > 0 and 1 - defense / baseDefense or 0
 			local uncapped
 			for element, capped in pairs(cappedElements(output)) do
 				if baseCapped[element] and not capped then
 					uncapped = element
 				end
 			end
-			if uncapped then
-				entry.impact, entry.weight = uncapped:lower() .. " resistance drops below cap", 1
-			elseif damageLoss >= defenseLoss and damageLoss >= 0.005 then
-				entry.impact, entry.weight = string.format("-%d%% damage", math.floor(damageLoss * 100 + 0.5)), damageLoss
-			elseif defenseLoss >= 0.005 then
-				entry.impact, entry.weight = string.format("-%d%% defense", math.floor(defenseLoss * 100 + 0.5)), defenseLoss
-			else
-				entry.impact, entry.weight = "no effect on your build", 0
-			end
+			entry.losses = {
+				damage = baseDamage > 0 and 1 - damage / baseDamage or 0,
+				defense = baseDefense > 0 and 1 - defense / baseDefense or 0,
+				uncapped = uncapped,
+			}
 		else
-			entry.impact, entry.weight = "could not measure", 0
+			entry.impact, entry.weight, entry.matters, entry.checked = "could not measure", 0, false, false
 		end
-		entry.matters = entry.weight >= MATTERS
-		entry.checked = entry.matters
 	end
-	table.sort(entries, function(a, b) return a.weight > b.weight end)
 end
 
 local function largestLinkGroup(item)
@@ -209,9 +243,10 @@ function trade.open(build, slotName, item)
 		end
 	end
 	measure(build, slotName, item, entries)
-	for index, entry in ipairs(unmeasured) do
-		table.insert(entries, index, entry)
+	for _, entry in ipairs(unmeasured) do
+		table.insert(entries, entry)
 	end
+	applyFocus(entries, "balanced")
 	local category, categoryLabel = tradeHelpers.getTradeCategory(slotName, item)
 	local bases = { { label = item.baseName, exact = true } }
 	if isUnique then
@@ -231,7 +266,13 @@ function trade.open(build, slotName, item)
 		links = links >= 5 and links or nil,
 		requireLinks = links >= 5,
 		strictness = 80,
+		focus = "balanced",
 	}
+end
+
+function trade.setFocus(state, focus)
+	state.focus = focus
+	applyFocus(state.entries, focus)
 end
 
 -- Item text for each listing of a fetch response ({ id = text }), written by PoB's own trade
@@ -575,6 +616,17 @@ local function itemLines(item)
 	return groups
 end
 
+-- Every mod line of an item as this dialog shows them (the global finder searches them).
+function trade.modLines(item)
+	local lines = { }
+	for _, group in ipairs(itemLines(item)) do
+		for _, line in ipairs(group) do
+			table.insert(lines, line)
+		end
+	end
+	return lines
+end
+
 local function drawItemCard(item, x, y, w)
 	local nameColor = tradeHelpers.getRarityColor(item)
 	local groups = itemLines(item)
@@ -692,6 +744,14 @@ function trade.draw(state, screenW, screenH)
 	cy = cy + 52
 
 	theme.text(leftX, cy, fontSize.heading, "UI BOLD", colors.text, "What your build needs from it")
+	local focusW = 0
+	for _, focus in ipairs(FOCUSES) do
+		focusW = focusW + ui.buttonWidth(focus.label) + 8
+	end
+	cx = leftX + leftW - focusW + 8
+	for _, focus in ipairs(FOCUSES) do
+		cx = chip(buttons, cx, cy - 6, focus.label, state.focus == focus.id, function() trade.setFocus(state, focus.id) end)
+	end
 	cy = cy + 24
 	theme.text(leftX, cy, fontSize.body, "UI", colors.muted, "Ordered by what your build loses without each one. Click to include or leave out.")
 	cy = cy + 30
