@@ -10,6 +10,7 @@ local sources = require("reskin.sources")
 local poe2 = require("reskin.poe2")
 local focus = require("reskin.focus")
 local minions = require("reskin.minions")
+local gemPicker = require("reskin.gem_picker")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -17,6 +18,11 @@ local skills = { }
 
 local PAD = 20
 local LIST_WIDTH = 360
+-- PoE2's list is one game-like row per skill: name, level, weapon set and damage on one line.
+local LIST_WIDTH_POE2 = 400
+local ROW_HEIGHT = 92
+local ROW_ICON = 40
+local SOCKET = 26
 local BACK_BAR = 44
 local HEADER_HEIGHT = 112
 local SCROLL_STEP = 60
@@ -91,10 +97,14 @@ local function wrapGroupList(skillsTab)
 	end
 end
 
+local function listWidth()
+	return poe2.active() and LIST_WIDTH_POE2 or LIST_WIDTH
+end
+
 function skills.setup(build, viewportFunc)
 	local skillsTab = build.skillsTab
 	local classDraw = getmetatable(skillsTab).Draw
-	state = { build = build, classic = false, scroll = 0, worth = { } }
+	state = { build = build, classic = false, scroll = 0, worth = { }, damage = { } }
 	wrapGroupList(skillsTab)
 	skillsTab.Draw = function(self, _, inputEvents)
 		local viewport = viewportFunc()
@@ -104,7 +114,7 @@ function skills.setup(build, viewportFunc)
 		if state.classic then
 			area = { x = viewport.x, y = viewport.y + BACK_BAR, width = viewport.width, height = viewport.height - BACK_BAR }
 		else
-			area = { x = viewport.x + LIST_WIDTH, y = viewport.y + HEADER_HEIGHT, width = viewport.width - LIST_WIDTH, height = viewport.height - HEADER_HEIGHT }
+			area = { x = viewport.x + listWidth(), y = viewport.y + HEADER_HEIGHT, width = viewport.width - listWidth(), height = viewport.height - HEADER_HEIGHT }
 		end
 		return classDraw(self, area, inputEvents)
 	end
@@ -330,12 +340,39 @@ local function newGroup(build)
 	build.buildFlag = true
 end
 
+-- From the gem picker: a skill gem starts a new group, a support joins the selected one.
+local function addGem(build, gemId, gemData)
+	local skillsTab = build.skillsTab
+	local group = skillsTab.displayGroup
+	if not gemData.grantedEffect.support or not group then
+		group = { label = "", enabled = true, gemList = { } }
+		table.insert(skillsTab.socketGroupList, group)
+	end
+	local gem = {
+		nameSpec = gemData.name, gemId = gemId, level = 1, quality = skillsTab.defaultGemQuality or 0,
+		enabled = true, enableGlobal1 = true, enableGlobal2 = true, count = 1, corrupted = false, corruptLevel = 0,
+	}
+	table.insert(group.gemList, gem)
+	skillsTab:ProcessSocketGroup(group)
+	gem.level = skillsTab:ProcessGemLevel(gem.gemData)
+	gem.naturalMaxLevel = gem.level
+	selectGroup(build, group)
+	skillsTab:AddUndoState()
+	build.buildFlag = true
+end
+
 local function deleteGroup(build, group)
 	local groupList = build.skillsTab.controls.groupList
 	local index = groupIndex(build, group)
 	if index and not group.source then
 		groupList:OnSelDelete(index, group)
 	end
+end
+
+-- Each skill's own numbers, as if it were the main skill (measured below, one group a frame).
+local function damageEntry(build, group)
+	local entry = state.damage[group]
+	return entry and entry.revision == build.outputRevision and entry or nil
 end
 
 -- Worth: what the build loses without each gem ----------------------------------------------
@@ -533,6 +570,140 @@ local function drawGroupCard(build, entry, x, y, width)
 	return height
 end
 
+-- PoE2 rows, like the game's skill screen ---------------------------------------------------
+
+local function firstSkillGem(group)
+	for _, gem in ipairs(group.gemList) do
+		if effectOf(gem) and not isSupport(gem) then
+			return gem
+		end
+	end
+end
+
+-- Socket ring colour: the attribute the gem needs most (str red, dex green, int blue).
+local function attributeColor(gem)
+	local data = gem.gemData
+	local str, dex, int = data and data.reqStr or 0, data and data.reqDex or 0, data and data.reqInt or 0
+	if str == 0 and dex == 0 and int == 0 then
+		return colors.control
+	end
+	if str >= dex and str >= int then
+		return colors.socketR
+	end
+	return dex >= int and colors.socketG or colors.socketB
+end
+
+local function gemImage(gem)
+	return art.gem(gem.gemData and gem.gemData.name or gem.nameSpec)
+end
+
+-- "DPS 175,921", or the hit ("DMG") for skills without a damage per second (heralds).
+local function damageText(build, group)
+	if not group.enabled then
+		return "off", colors.faint
+	end
+	if #activeNames(group) == 0 then
+		return nil
+	end
+	local entry = damageEntry(build, group)
+	if not entry then
+		return "...", colors.faint
+	end
+	local numbers = entry.numbers
+	if numbers and numbers.dps >= 1 then
+		return "DPS " .. theme.number(numbers.dps), colors.text
+	elseif numbers and numbers.hit >= 1 then
+		return "DMG " .. theme.number(numbers.hit), colors.text
+	end
+	return "-", colors.faint
+end
+
+-- Weapon set chip: "I", "II", or both when the group isn't tied to one.
+local function weaponSetChip(build, group)
+	local label = poe2.weaponSetLabel(build, group.slot)
+	if not label then
+		return "I + II"
+	end
+	return label:match("II$") and "II" or "I"
+end
+
+local function drawChip(right, y, text)
+	local w = theme.width(fontSize.small, "UI BOLD", text) + 14
+	theme.box(right - w, y, w, 20, colors.well, colors.control, theme.radius.control)
+	theme.text(right - w / 2, y + 3, fontSize.small, "UI BOLD", colors.muted, text, "CENTER_X")
+	return w
+end
+
+local function drawGemCircle(gem, x, y, size)
+	local enabled = gem.enabled ~= false
+	theme.box(x, y, size, size, colors.well, enabled and attributeColor(gem) or colors.line, size / 2)
+	local image = gemImage(gem)
+	if image and enabled then
+		art.draw(image, x + 4, y + 4, size - 8, size - 8)
+	elseif image then
+		theme.rect(x + size / 2 - 3, y + size / 2 - 3, 6, 6, colors.faint, 3)
+	end
+end
+
+-- The supports as round sockets, "+n" when they don't all fit.
+local function drawSupports(group, x, y, right)
+	local supports = { }
+	for _, gem in ipairs(group.gemList) do
+		if isSupport(gem) or not effectOf(gem) then
+			table.insert(supports, gem)
+		end
+	end
+	if #supports == 0 then
+		theme.text(x, y + 6, fontSize.small, "UI", colors.faint, "no supports")
+		return
+	end
+	for index, gem in ipairs(supports) do
+		if x + SOCKET > right - 24 and index < #supports then
+			theme.text(x + 2, y + 6, fontSize.small, "UI BOLD", colors.faint, "+" .. (#supports - index + 1))
+			return
+		end
+		drawGemCircle(gem, x, y, SOCKET)
+		x = x + SOCKET + 6
+	end
+end
+
+local function drawSkillRow(build, entry, x, y, width)
+	local group = entry.group
+	local selected = build.skillsTab.displayGroup == group
+	local fill = selected and colors.tile or clicks:hovered(x, y, width, ROW_HEIGHT) and colors.raised or colors.panel
+	theme.box(x, y, width, ROW_HEIGHT, fill, selected and colors.accent or colors.line, theme.radius.tile)
+	if entry.index == build.mainSocketGroup then
+		theme.rect(x + 1, y + 10, 3, ROW_HEIGHT - 20, colors.accent, 1)
+	end
+	local gem = firstSkillGem(group)
+	local iconX, iconY = x + 12, y + 10
+	if gem then
+		drawGemCircle(gem, iconX, iconY, ROW_ICON)
+	else
+		theme.box(iconX, iconY, ROW_ICON, ROW_ICON, colors.well, colors.line, ROW_ICON / 2)
+	end
+	local right = x + width - 12
+	local damage, damageColor = damageText(build, group)
+	if damage then
+		theme.text(right, y + 12, fontSize.body, "UI BOLD", damageColor, damage, "RIGHT_X")
+		right = right - theme.width(fontSize.body, "UI BOLD", damage) - 10
+	end
+	right = right - drawChip(right, y + 10, weaponSetChip(build, group)) - 10
+	local nameX = iconX + ROW_ICON + 12
+	local nameColor = group.enabled and colors.text or colors.faint
+	theme.text(nameX, y + 10, fontSize.heading, "UI BOLD", nameColor, ui.fit(fontSize.heading, "UI BOLD", groupTitle(build, group), right - nameX))
+	local level = gem and string.format("Level %d", gem.level or 0) or "no skill gem"
+	if entry.index == build.mainSocketGroup then
+		level = level .. "  ·  main skill"
+	end
+	theme.text(nameX, y + 30, fontSize.small, "UI", colors.muted, level)
+	drawSupports(group, nameX, y + 54, x + width - 12)
+	clicks:add({ x = x, y = y, w = width, h = ROW_HEIGHT }, function()
+		selectGroup(build, group)
+	end)
+	return ROW_HEIGHT
+end
+
 local function drawList(build, x, y, width, height)
 	theme.rect(x, y, width, height, colors.chrome)
 	theme.rect(x + width - 1, y, 1, height, colors.line)
@@ -541,13 +712,20 @@ local function drawList(build, x, y, width, height)
 	clicks:at(x, y, listRect)
 	local cy = 16 - state.scroll
 	theme.text(PAD, cy + 6, fontSize.title, "UI BOLD", colors.text, "Skill groups")
-	ui.button(clicks, width - PAD - ui.buttonWidth("New group"), cy, "New group", false, function() newGroup(build) end)
+	local newX = width - PAD - ui.buttonWidth("New group")
+	ui.button(clicks, newX, cy, "New group", false, function() newGroup(build) end)
+	if poe2.active() then
+		ui.button(clicks, newX - 8 - ui.buttonWidth("Add a gem"), cy, "Add a gem", true, function()
+			gemPicker.open(build, function(gemId, gemData) addGem(build, gemId, gemData) end)
+		end)
+	end
 	cy = cy + 48
 	local sections = poe2.active() and sectionsByRole(build) or sectionsBySlot(build)
 	for _, section in ipairs(sections) do
 		cy = drawSectionTitle(build, section, PAD, cy, width - PAD * 2)
 		for _, entry in ipairs(section.entries) do
-			cy = cy + drawGroupCard(build, entry, PAD, cy, width - PAD * 2) + 8
+			local drawEntry = poe2.active() and drawSkillRow or drawGroupCard
+			cy = cy + drawEntry(build, entry, PAD, cy, width - PAD * 2) + 8
 		end
 		cy = cy + 10
 	end
@@ -567,6 +745,79 @@ local function mainSkillDamage(build)
 	return math.max(own, minion * (entry and entry.count or 1))
 end
 
+local function skillNumbers(output)
+	local minion = type(output.Minion) == "table" and output.Minion or nil
+	local own = math.max(output.CombinedDPS or 0, output.TotalDPS or 0)
+	local minionDps = minion and (minion.CombinedDPS or minion.TotalDPS) or 0
+	local source = minionDps > own and minion or output
+	return {
+		dps = math.max(own, minionDps),
+		hit = source.AverageDamage or source.AverageHit or 0,
+		speed = source.Speed or 0,
+		crit = source.CritChance or 0,
+	}
+end
+
+-- The group's numbers as if it were the main skill (minions.lua does the same per minion).
+local function calcAsMain(build, index)
+	local savedMain = build.mainSocketGroup
+	build.mainSocketGroup = index
+	local ok, env = pcall(function()
+		local calcs = build.calcsTab.calcs
+		local env = calcs.initEnv(build, "CALCULATOR")
+		calcs.perform(env)
+		return env
+	end)
+	build.mainSocketGroup = savedMain
+	wipeGlobalCache()
+	return ok and env and skillNumbers(env.player.output) or nil
+end
+
+-- One group a frame; returns true when it measured one.
+local function measureDamageNext(build)
+	for index, group in ipairs(build.skillsTab.socketGroupList) do
+		if group.enabled and #activeNames(group) > 0 and not damageEntry(build, group) then
+			local numbers
+			if index == build.mainSocketGroup then
+				numbers = skillNumbers(build.calcsTab.mainOutput or { })
+				numbers.dps = mainSkillDamage(build)
+			else
+				numbers = calcAsMain(build, index)
+			end
+			state.damage[group] = { revision = build.outputRevision, numbers = numbers }
+			return true
+		end
+	end
+	return false
+end
+
+-- "175,921 DPS · 21,536 per use · 10.5 uses a second · 34% crit"
+local function numbersText(numbers)
+	local parts = { }
+	if numbers.dps >= 1 then
+		table.insert(parts, theme.number(numbers.dps) .. " DPS")
+	end
+	if numbers.hit >= 1 then
+		table.insert(parts, theme.number(numbers.hit) .. " per use")
+	end
+	if numbers.speed > 0 then
+		table.insert(parts, string.format("%.2f uses a second", numbers.speed))
+	end
+	if numbers.crit > 0 then
+		table.insert(parts, string.format("%.0f%% crit", numbers.crit))
+	end
+	return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+local function headerSubtitle(build, group, isMain)
+	local entry = poe2.active() and damageEntry(build, group)
+	local numbers = entry and entry.numbers and numbersText(entry.numbers)
+	if isMain then
+		return numbers and numbers .. ". Your main skill." or theme.number(mainSkillDamage(build)) .. " damage per second. This is your main skill."
+	end
+	return numbers and "As main skill: " .. numbers or groupMeta(build, group)
+end
+
 local function drawHeader(build, group, x, y, width)
 	theme.rect(x, y, width, HEADER_HEIGHT, colors.ground)
 	local cx, inner = x + PAD, width - PAD * 2
@@ -578,7 +829,7 @@ local function drawHeader(build, group, x, y, width)
 	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(build, group):upper(), inner)
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
-	local subtitle = isMain and (theme.number(mainSkillDamage(build)) .. " damage per second. This is your main skill.") or groupMeta(build, group)
+	local subtitle = headerSubtitle(build, group, isMain)
 	ui.fitted(cx, y + 48, fontSize.body, "UI", colors.muted, subtitle, inner)
 	local bx = cx
 	bx = bx + ui.button(clicks, bx, y + 72, isMain and "Main skill" or "Set as main skill", isMain, function()
@@ -1019,8 +1270,8 @@ local function drawMinions(build, group, viewport)
 	if not top then
 		return
 	end
-	local x = viewport.x + LIST_WIDTH + PAD
-	local w = math.min(viewport.width - LIST_WIDTH - PAD * 2, MINION_MAX_WIDTH)
+	local x = viewport.x + listWidth() + PAD
+	local w = math.min(viewport.width - listWidth() - PAD * 2, MINION_MAX_WIDTH)
 	local y = top + 28
 	for _, entry in ipairs(entries) do
 		y = drawMinionCard(build, entry, x, y, w) + 12
@@ -1063,22 +1314,30 @@ function skills.draw(build, viewport)
 		selectGroup(build, skillsTab.socketGroupList[build.mainSocketGroup] or skillsTab.socketGroupList[1])
 	end
 	SetDrawLayer(1, 1)
-	drawList(build, viewport.x, viewport.y, LIST_WIDTH, viewport.height)
-	drawHeader(build, skillsTab.displayGroup, viewport.x + LIST_WIDTH, viewport.y, viewport.width - LIST_WIDTH)
+	drawList(build, viewport.x, viewport.y, listWidth(), viewport.height)
+	drawHeader(build, skillsTab.displayGroup, viewport.x + listWidth(), viewport.y, viewport.width - listWidth())
 	if skillsTab.displayGroup then
 		drawWorth(build, skillsTab.displayGroup)
-		measureNext(build, skillsTab.displayGroup)
+		-- One calculation a frame: the list's damage first, then the selected group's worth.
+		if not poe2.active() or not measureDamageNext(build) then
+			measureNext(build, skillsTab.displayGroup)
+		end
 		drawMinions(build, skillsTab.displayGroup, viewport)
 		if not build.buildFlag then
 			minions.measureNext(build, minions.ofGroup(build, skillsTab.displayGroup)[1])
 		end
 	end
 	ui.drawOverlay(clicks)
+	gemPicker.draw(viewport)
 	SetDrawLayer(5, 0)
 end
 
 function skills.input(build, inputEvents)
 	if state.build ~= build then
+		return
+	end
+	if gemPicker.isOpen() then
+		gemPicker.input(inputEvents)
 		return
 	end
 	local cursorX, cursorY = GetCursorPos()
@@ -1096,6 +1355,12 @@ function skills.input(build, inputEvents)
 			end
 		end
 	end
+end
+
+-- Dev aid for POB_DEV_SCRIPT checks: open the gem picker on a category.
+function skills.debugPicker(category)
+	local build = state.build
+	gemPicker.open(build, function(gemId, gemData) addGem(build, gemId, gemData) end, category)
 end
 
 -- Dev aid for POB_DEV_SCRIPT checks: select a group by its position.

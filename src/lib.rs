@@ -93,7 +93,7 @@ pub fn setup_shared(lua: &Lua, lua_lib_dir: &Path) -> mlua::Result<()> {
 }
 
 /// The reskin layer (reskin/*.lua), embedded in the binary.
-const RESKIN_MODULES: [(&str, &str); 44] = [
+const RESKIN_MODULES: [(&str, &str); 45] = [
     ("reskin.palette", include_str!("../reskin/palette.lua")),
     ("reskin.metrics", include_str!("../reskin/metrics.lua")),
     ("reskin.theme", include_str!("../reskin/theme.lua")),
@@ -138,6 +138,7 @@ const RESKIN_MODULES: [(&str, &str); 44] = [
     ("reskin.art_poe1", include_str!("../reskin/art_poe1.lua")),
     ("reskin.art_poe2", include_str!("../reskin/art_poe2.lua")),
     ("reskin.finder", include_str!("../reskin/finder.lua")),
+    ("reskin.gem_picker", include_str!("../reskin/gem_picker.lua")),
 ];
 const RESKIN_INIT: &str = include_str!("../reskin/init.lua");
 
@@ -850,6 +851,37 @@ mod tests {
             impacts.Gloves = nil
             assert(items.weakestSlot(impacts, names) == nil, "not every piece measured yet")
             assert(items.weakestSlot({ Helmet = { damage = 0, defense = 0.4 } }, { "Helmet" }) == nil, "nothing to compare with")
+            "#,
+        )
+        .exec()
+        .unwrap();
+    }
+
+    #[test]
+    fn gem_picker_categories() {
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        let lua_libs = Path::new(env!("CARGO_MANIFEST_DIR")).join("upstream/poe1/runtime/lua");
+        setup_shared(&lua, &lua_libs).unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
+        for (name, source) in RESKIN_MODULES {
+            preload.set(name, lua.load(source).into_function().unwrap()).unwrap();
+        }
+        lua.load(
+            r#"
+            local categoryOf = require("reskin.gem_picker").categoryOf
+            local function check(gem, want)
+                local got = categoryOf(gem)
+                assert(got == want, (gem.weaponRequirements or "spell") .. ": " .. tostring(got))
+            end
+            check({ weaponRequirements = "One Hand Mace, Two Hand Mace" }, "Mace")
+            check({ weaponRequirements = "Spear, Bow, Crossbow" }, "Spear")
+            check({ weaponRequirements = "Crossbow" }, "Crossbow")
+            check({ weaponRequirements = "Any Shield" }, "Shield")
+            check({ weaponRequirements = "Any Martial Weapon, Unarmed" }, "Any weapon")
+            check({ tags = { spell = true, minion = true, chaos = true } }, "Minions")
+            check({ tags = { spell = true, cold = true } }, "Cold spells")
+            check({ tags = { buff = true } }, "Other")
             "#,
         )
         .exec()
