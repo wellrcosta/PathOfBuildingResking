@@ -889,6 +889,39 @@ mod tests {
     }
 
     #[test]
+    fn tree_stats_total_sums_lines() {
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        let lua_libs = Path::new(env!("CARGO_MANIFEST_DIR")).join("upstream/poe1/runtime/lua");
+        setup_shared(&lua, &lua_libs).unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
+        for (name, source) in RESKIN_MODULES {
+            preload.set(name, lua.load(source).into_function().unwrap()).unwrap();
+        }
+        lua.load(
+            r#"
+            local sum = require("reskin.treeinfo").sumLines({
+                "+5 to maximum Life", "10% increased maximum Life", "+5 to maximum Life",
+                "Adds 1 to 3 Fire Damage", "Adds 2 to 4 Fire Damage", "1.5% of Damage Leeched as Life",
+                "Minions deal 10% increased Damage", "Iron Grip", "+3% Chance to Block Attack Damage",
+            })
+            local byText = { }
+            for _, entry in ipairs(sum) do byText[entry.text] = entry end
+            assert(byText["+10 to maximum Life"].count == 2)
+            assert(byText["+10 to maximum Life"].category == "Defence")
+            assert(byText["Adds 3 to 7 Fire Damage"].category == "Damage")
+            assert(byText["1.5% of Damage Leeched as Life"].category == "Recovery")
+            assert(byText["Minions deal 10% increased Damage"].category == "Minions")
+            assert(byText["Iron Grip"].category == "Other")
+            assert(byText["+3% Chance to Block Attack Damage"].category == "Defence")
+            assert(#sum == 7, #sum)
+            "#,
+        )
+        .exec()
+        .unwrap();
+    }
+
+    #[test]
     fn shell_reads_points_and_panel_rows() {
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         let preload: mlua::Table = lua.globals().get::<mlua::Table>("package").unwrap().get("preload").unwrap();
