@@ -54,23 +54,23 @@ local state = { }
 -- left, the selected group's editor to the right of them. In the compact layout the reskin's
 -- list replaces PoB's: those controls are hidden and the editor moves to the top left.
 
--- Hides, outside PoB's full screen, every control that isn't part of the group editor. Gem
--- rows are created as groups grow, so new controls are wrapped as they appear.
+-- Hides, outside PoB's full screen, every control that isn't part of the group editor (in
+-- PoE2 the editor too: the reskin's detail panel replaces it). Gem rows are created as groups
+-- grow, so new controls are wrapped as they appear.
 local function hideListControls(skillsTab)
 	for _, control in pairs(skillsTab.controls) do
 		if not control.reskinWrapped and control ~= skillsTab.controls.groupList and control ~= skillsTab.controls.scrollBarH then
 			control.reskinWrapped = true
-			if not ui.anchoredTo(control, skillsTab.anchorGroupDetail) then
-				local shown = control.shown
-				control.shown = function(self)
-					if not state.classic then
-						return false
-					end
-					if type(shown) == "function" then
-						return shown(self)
-					end
-					return shown ~= false
+			local inEditor = ui.anchoredTo(control, skillsTab.anchorGroupDetail)
+			local shown = control.shown
+			control.shown = function(self)
+				if not state.classic and (not inEditor or poe2.active()) then
+					return false
 				end
+				if type(shown) == "function" then
+					return shown(self)
+				end
+				return shown ~= false
 			end
 		end
 	end
@@ -751,6 +751,7 @@ local function skillNumbers(output)
 	local minionDps = minion and (minion.CombinedDPS or minion.TotalDPS) or 0
 	local source = minionDps > own and minion or output
 	return {
+		output = source,
 		dps = math.max(own, minionDps),
 		hit = source.AverageDamage or source.AverageHit or 0,
 		speed = source.Speed or 0,
@@ -845,7 +846,10 @@ local function drawHeader(build, group, x, y, width)
 	if cx + inner - ui.buttonWidth(full) < bx then
 		full = "PoB's full screen"
 	end
-	ui.button(clicks, math.max(bx, cx + inner - ui.buttonWidth(full)), y + 72, full, false, function() state.classic = true end)
+	ui.button(clicks, math.max(bx, cx + inner - ui.buttonWidth(full)), y + 72, full, false, function()
+		state.classic = true
+		selectGroup(build, group)
+	end)
 end
 
 -- The worth column sits right of the widest gem row: rows differ (only skill gems have a
@@ -1264,18 +1268,274 @@ local function editorBottom(build, group)
 	return bottom
 end
 
-local function drawMinions(build, group, viewport)
+-- Under PoB's editor (PoE1), or at `top` with cards above `visibleTop` skipped (PoE2's
+-- scrolled panel; their height is the one from when they were last drawn).
+local function drawMinions(build, group, viewport, top, visibleTop)
 	local entries = minions.ofGroup(build, group)
-	local top = #entries > 0 and editorBottom(build, group)
+	top = #entries > 0 and (top or editorBottom(build, group) and editorBottom(build, group) + 28)
 	if not top then
-		return
+		return top
 	end
 	local x = viewport.x + listWidth() + PAD
 	local w = math.min(viewport.width - listWidth() - PAD * 2, MINION_MAX_WIDTH)
-	local y = top + 28
+	local y = top
+	state.minionHeights = state.minionHeights or { }
 	for _, entry in ipairs(entries) do
-		y = drawMinionCard(build, entry, x, y, w) + 12
+		local key = entry.index .. "-" .. entry.position
+		local known = state.minionHeights[key]
+		if visibleTop and known and y < visibleTop then
+			y = y + known + 12
+		else
+			local bottom = drawMinionCard(build, entry, x, y, w)
+			state.minionHeights[key] = bottom - y
+			y = bottom + 12
+		end
 	end
+	return y
+end
+
+-- PoE2 detail panel --------------------------------------------------------------------------
+-- Replaces PoB's group editor (its full screen keeps the rest: label, count, corruption): the
+-- group's weapon set and switches, its gems with level, quality, on/off and what each is
+-- worth, and the skill's numbers listed as the game lists them. Scrolled content above the
+-- panel's top is not drawn.
+
+local GEM_ROW = 52
+local NUMBERS_WIDTH = 320
+local NUMBER_ROW = 24
+local STEP = 20
+local DAMAGE_TYPES = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
+local WEAPON_SETS = { { label = "I", slot = "Weapon 1" }, { label = "II", slot = "Weapon 1 Swap" }, { label = "Both" } }
+
+local function changeGroup(build, group, apply)
+	apply()
+	build.skillsTab:ProcessSocketGroup(group)
+	build.skillsTab:AddUndoState()
+	build.buildFlag = true
+end
+
+local function smallButton(x, y, label, onClick)
+	local hovered = clicks:hovered(x, y, STEP, STEP)
+	theme.box(x, y, STEP, STEP, hovered and colors.raised or colors.well, colors.control, 4)
+	theme.text(x + STEP / 2, y + 2, fontSize.body, "UI BOLD", colors.text, label, "CENTER_X")
+	clicks:add({ x = x, y = y, w = STEP, h = STEP }, onClick)
+end
+
+-- "Level  [-] 20 [+]"; returns its width.
+local function stepper(x, y, label, value, onStep)
+	theme.text(x, y + 3, fontSize.small, "UI", colors.muted, label)
+	local bx = x + theme.width(fontSize.small, "UI", label) + 6
+	smallButton(bx, y, "-", function() onStep(-1) end)
+	theme.text(bx + STEP + 16, y + 2, fontSize.body, "UI BOLD", colors.text, tostring(value), "CENTER_X")
+	smallButton(bx + STEP + 32, y, "+", function() onStep(1) end)
+	return bx + STEP * 2 + 32 - x
+end
+
+local function chipWidth(label)
+	return theme.width(fontSize.body, "UI", label) + 22
+end
+
+local function toggleChip(x, y, label, active, onClick)
+	local w = chipWidth(label)
+	local hovered = clicks:hovered(x, y, w, 26)
+	theme.box(x, y, w, 26, active and colors.accentFill or hovered and colors.raised or colors.well, active and colors.accent or colors.control, theme.radius.control)
+	theme.text(x + w / 2, y + 6, fontSize.body, "UI", active and colors.accentText or colors.muted, label, "CENTER_X")
+	clicks:add({ x = x, y = y, w = w, h = 26 }, onClick)
+	return w
+end
+
+local function drawGroupSwitches(build, group, x, y)
+	theme.text(x, y + 6, fontSize.body, "UI", colors.muted, "Weapon set")
+	local cx = x + theme.width(fontSize.body, "UI", "Weapon set") + 10
+	local tied = poe2.weaponSetLabel(build, group.slot)
+	for _, set in ipairs(WEAPON_SETS) do
+		local active = set.slot and group.slot == set.slot or not set.slot and not tied
+		cx = cx + toggleChip(cx, y, set.label, active, function()
+			if not group.source then
+				changeGroup(build, group, function() group.slot = set.slot end)
+			end
+		end) + 6
+	end
+	cx = cx + 18
+	cx = cx + toggleChip(cx, y, group.enabled and "Enabled" or "Disabled", group.enabled, function()
+		changeGroup(build, group, function() group.enabled = not group.enabled end)
+	end) + 6
+	toggleChip(cx, y, "Include in Full DPS", group.includeInFullDPS, function()
+		changeGroup(build, group, function() group.includeInFullDPS = not group.includeInFullDPS end)
+	end)
+end
+
+local function gemNameColor(gem)
+	if gem.enabled == false then
+		return colors.faint
+	end
+	if not effectOf(gem) then
+		return colors.warn
+	end
+	local color = attributeColor(gem)
+	return color == colors.control and colors.text or color
+end
+
+local function drawGemRow(build, group, index, x, y, w, worth)
+	local gem = group.gemList[index]
+	local enabled = gem.enabled ~= false
+	drawGemCircle(gem, x, y + 4, 34)
+	local right = x + w - STEP
+	smallButton(right, y + 4, "x", function()
+		changeGroup(build, group, function() table.remove(group.gemList, index) end)
+	end)
+	local toggleLabel = enabled and "On" or "Off"
+	right = right - 8 - chipWidth(toggleLabel)
+	toggleChip(right, y + 1, toggleLabel, enabled, function()
+		changeGroup(build, group, function() gem.enabled = not enabled end)
+	end)
+	local name = gem.gemData and gem.gemData.name or gem.nameSpec or "?"
+	theme.text(x + 46, y + 4, fontSize.body, "UI BOLD", gemNameColor(gem), ui.fit(fontSize.body, "UI BOLD", name, right - x - 56))
+	local sx = x + 46
+	-- PoE2 supports have neither level nor quality.
+	if not isSupport(gem) then
+		sx = sx + stepper(sx, y + 26, "Level", gem.level or 1, function(step)
+			changeGroup(build, group, function() gem.level = math.max(1, math.min((gem.level or 1) + step, 40)) end)
+		end) + 18
+		sx = sx + stepper(sx, y + 26, "Quality", gem.quality or 0, function(step)
+			changeGroup(build, group, function() gem.quality = math.max(0, math.min((gem.quality or 0) + step, 23)) end)
+		end) + 18
+	end
+	local text, color = worthText(worth, gem, group)
+	theme.text(sx, y + 28, fontSize.small, "UI", colors.faint, "without it ")
+	theme.text(sx + theme.width(fontSize.small, "UI", "without it "), y + 28, fontSize.small, "UI BOLD", color, text)
+	local focused = focus.get("gem")
+	if focused and focused.gem == gem then
+		focus.outline(x - 6, y - 2, w + 12, GEM_ROW - 4)
+	end
+end
+
+local function drawGems(build, group, x, y, w, visibleTop)
+	local worth = worthEntry(build, group)
+	for index = 1, #group.gemList do
+		if y >= visibleTop then
+			drawGemRow(build, group, index, x, y, w, worth)
+		end
+		y = y + GEM_ROW
+	end
+	if y >= visibleTop then
+		ui.button(clicks, x, y + 4, "Add a support", false, function()
+			gemPicker.open(build, function(gemId, gemData) addGem(build, gemId, gemData) end, "Supports")
+		end)
+	end
+	return y + theme.metrics.button + 8
+end
+
+local function percent(value)
+	return value and value > 0 and string.format("%.0f%%", value) or nil
+end
+
+local function whole(value)
+	return value and value >= 1 and theme.number(value) or nil
+end
+
+local function seconds(value)
+	return value and value > 0 and string.format("%.2fs", value) or nil
+end
+
+local function critDamage(hand)
+	if (hand.CritChance or 0) > 0 and hand.CritMultiplier then
+		return string.format("x%.2f", hand.CritMultiplier)
+	end
+end
+
+-- The skill's numbers, in the game's order; rows without a value are left out.
+local function numberRows(numbers)
+	local output = numbers.output or { }
+	local hand = output.MainHand or output
+	local speed = output.Speed or 0
+	local rows = {
+		{ "Damage per second", whole(numbers.dps) },
+		{ "Average damage per use", whole(output.AverageDamage) },
+	}
+	for _, kind in ipairs(DAMAGE_TYPES) do
+		-- PoB keeps per-type ranges only for its Calcs screen; the average hit is always there.
+		table.insert(rows, { kind .. " hit, average", whole(hand[kind .. "HitAverage"]) })
+	end
+	local rest = {
+		{ "Uses per second", speed > 0 and string.format("%.2f", speed) or nil },
+		{ "Time per use", speed > 0 and seconds(1 / speed) or nil },
+		{ "Crit chance", percent(hand.CritChance) },
+		{ "Crit damage", critDamage(hand) },
+		{ "Accuracy", whole(hand.Accuracy) },
+		{ "Chance to hit", percent(hand.AccuracyHitChance) },
+		{ "Ignite DPS", whole(output.IgniteDPS) },
+		{ "Bleed DPS", whole(output.BleedDPS) },
+		{ "Poison DPS", whole(output.PoisonDPS) },
+		{ "Damage over time", whole(output.TotalDot) },
+		{ "Duration", seconds(output.Duration) },
+		{ "Mana cost", whole(output.ManaCost) },
+	}
+	for _, row in ipairs(rest) do
+		table.insert(rows, row)
+	end
+	local shown = { }
+	for _, row in ipairs(rows) do
+		if row[2] then
+			table.insert(shown, row)
+		end
+	end
+	return shown
+end
+
+local function numbersMessage(group, entry, rows)
+	if #activeNames(group) == 0 then
+		return "No skill gem in this group."
+	elseif not entry then
+		return "Measuring..."
+	elseif #rows == 0 then
+		return "No damage numbers for this skill."
+	end
+end
+
+local function drawNumbers(build, group, x, y, w, visibleTop)
+	local entry = damageEntry(build, group)
+	local isMain = groupIndex(build, group) == build.mainSocketGroup
+	local rows = entry and entry.numbers and numberRows(entry.numbers) or { }
+	local h = ui.CARD_HEADER + 22 + math.max(1, #rows) * NUMBER_ROW
+	if y < visibleTop then
+		return y + h
+	end
+	ui.card(x, y, w, h)
+	ui.cardHeader(x, y, w, isMain and "Skill numbers" or "As main skill")
+	local cy = y + ui.CARD_HEADER + 12
+	local message = numbersMessage(group, entry, rows)
+	if message then
+		theme.text(x + 20, cy, fontSize.body, "UI", colors.faint, message)
+	end
+	for _, row in ipairs(rows) do
+		theme.text(x + 20, cy, fontSize.body, "UI", colors.muted, row[1])
+		theme.text(x + w - 20, cy, fontSize.body, "UI BOLD", colors.text, row[2], "RIGHT_X")
+		cy = cy + NUMBER_ROW
+	end
+	return y + h
+end
+
+local function drawDetail(build, group, viewport)
+	local x = viewport.x + listWidth() + PAD
+	local w = viewport.width - listWidth() - PAD * 2
+	local visibleTop = viewport.y + HEADER_HEIGHT
+	local top = visibleTop + 8 - (state.detailScroll or 0)
+	local side = w >= 760
+	local gemsW = side and w - NUMBERS_WIDTH - 24 or w
+	if top >= visibleTop then
+		drawGroupSwitches(build, group, x, top)
+	end
+	local y = drawGems(build, group, x, top + 44, gemsW, visibleTop)
+	local numbersBottom = 0
+	if side then
+		numbersBottom = drawNumbers(build, group, x + gemsW + 24, top, NUMBERS_WIDTH, visibleTop)
+	else
+		y = drawNumbers(build, group, x, y + 8, w, visibleTop) + 12
+	end
+	y = drawMinions(build, group, viewport, y + 8, visibleTop) or y
+	state.detailRect = { x = x - PAD, y = visibleTop, w = w + PAD * 2, h = viewport.y + viewport.height - visibleTop }
+	state.detailContent = math.max(y, numbersBottom) - top + 20
 end
 
 -- Opens the Skills tab on `group` (the overview's Minions card).
@@ -1317,12 +1577,16 @@ function skills.draw(build, viewport)
 	drawList(build, viewport.x, viewport.y, listWidth(), viewport.height)
 	drawHeader(build, skillsTab.displayGroup, viewport.x + listWidth(), viewport.y, viewport.width - listWidth())
 	if skillsTab.displayGroup then
-		drawWorth(build, skillsTab.displayGroup)
+		if poe2.active() then
+			drawDetail(build, skillsTab.displayGroup, viewport)
+		else
+			drawWorth(build, skillsTab.displayGroup)
+			drawMinions(build, skillsTab.displayGroup, viewport)
+		end
 		-- One calculation a frame: the list's damage first, then the selected group's worth.
 		if not poe2.active() or not measureDamageNext(build) then
 			measureNext(build, skillsTab.displayGroup)
 		end
-		drawMinions(build, skillsTab.displayGroup, viewport)
 		if not build.buildFlag then
 			minions.measureNext(build, minions.ofGroup(build, skillsTab.displayGroup)[1])
 		end
@@ -1348,9 +1612,14 @@ function skills.input(build, inputEvents)
 				inputEvents[id] = nil
 			end
 		elseif not state.classic and event.type == "KeyDown" and (event.key == "WHEELUP" or event.key == "WHEELDOWN") then
+			local step = event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP
 			if state.listRect and ui.inside(state.listRect, cursorX, cursorY) then
 				local maxScroll = math.max(0, (state.listContent or 0) - state.listRect.h + 20)
-				state.scroll = math.max(0, math.min(state.scroll + (event.key == "WHEELUP" and -SCROLL_STEP or SCROLL_STEP), maxScroll))
+				state.scroll = math.max(0, math.min(state.scroll + step, maxScroll))
+				inputEvents[id] = nil
+			elseif poe2.active() and state.detailRect and ui.inside(state.detailRect, cursorX, cursorY) then
+				local maxScroll = math.max(0, (state.detailContent or 0) - state.detailRect.h)
+				state.detailScroll = math.max(0, math.min((state.detailScroll or 0) + step, maxScroll))
 				inputEvents[id] = nil
 			end
 		end
