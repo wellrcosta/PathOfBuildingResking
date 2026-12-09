@@ -108,9 +108,10 @@ end
 -- PoE1's new(class) refuses arguments and needs an explicit constructor call.
 function theme.newControl(className, ...)
 	local ok, object = pcall(new, className, ...)
-	-- PoE1's new() only rejects a non-nil first argument; with a nil one (no anchor) it returns
-	-- an unconstructed object, whose placeholder metatable has no _className.
-	if ok and rawget(getmetatable(object), "_className") then
+	-- Only the old class system (PoB-PoE2 up to 0.23) constructs in new() and keeps the
+	-- constructor in class._constructor. The new one (PoE1, PoE2 0.24+) rejects a non-nil
+	-- first argument and, with a nil one (no anchor), returns an unconstructed object.
+	if ok and rawget(getmetatable(object), "_constructor") then
 		return object
 	end
 	object = new(className)
