@@ -192,7 +192,13 @@ local function groupTitle(build, group)
 		return "Empty group"
 	end
 	local title = table.concat(names, ", ")
-	local raised = minionNames(build, group)
+	-- Spectres and companions already carry the monster's name ("Spectre: Powered Zealot").
+	local raised = { }
+	for _, name in ipairs(minionNames(build, group)) do
+		if not title:find(name, 1, true) then
+			table.insert(raised, name)
+		end
+	end
 	return #raised > 0 and title .. ": " .. table.concat(raised, ", ") or title
 end
 
@@ -634,7 +640,35 @@ local function drawChip(right, y, text)
 	return w
 end
 
+-- The gem under the cursor gets PoB's gem tooltip, drawn after everything else.
+local function noteGemHover(gem, x, y, w, h)
+	if gem.gemData and clicks:hovered(x, y, w, h) then
+		state.gemHover = { gem = gem, x = x, y = y, w = w, h = h }
+	end
+end
+
+local gemTooltip
+local function drawGemTooltip(build)
+	local hover = state.gemHover
+	if not hover or gemPicker.isOpen() then
+		return
+	end
+	state.tooltip = state.tooltip or theme.newControl("Tooltip")
+	if state.tooltip:CheckForUpdate(hover.gem, build.outputRevision) then
+		gemTooltip = gemTooltip or LoadModule("Classes/GemTooltip")
+		local ok, err = pcall(gemTooltip.AddGemTooltip, state.tooltip, build, hover.gem)
+		if not ok then
+			ConPrintf("Skills gem tooltip: %s", tostring(err))
+			state.tooltip:Clear()
+		end
+	end
+	SetDrawLayer(5, 100)
+	state.tooltip:Draw(hover.x, hover.y, hover.w, hover.h, main.viewPort)
+	SetDrawLayer(1, 1)
+end
+
 local function drawGemCircle(gem, x, y, size)
+	noteGemHover(gem, x, y, size, size)
 	local enabled = gem.enabled ~= false
 	theme.box(x, y, size, size, colors.well, enabled and attributeColor(gem) or colors.line, size / 2)
 	local image = gemImage(gem)
@@ -827,7 +861,7 @@ local function drawHeader(build, group, x, y, width)
 		theme.text(cx, y + 54, fontSize.body, "UI", colors.muted, "Pick one on the left, or start a new one.")
 		return
 	end
-	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(build, group):upper(), inner)
+	ui.fitted(cx, y + 18, fontSize.title, "UI BOLD", group.enabled and colors.accentText or colors.faint, groupTitle(build, group):upper(), inner - 140)
 	local index = groupIndex(build, group)
 	local isMain = index == build.mainSocketGroup
 	local subtitle = headerSubtitle(build, group, isMain)
@@ -841,12 +875,13 @@ local function drawHeader(build, group, x, y, width)
 	if not group.source then
 		bx = bx + ui.button(clicks, bx, y + 72, "Delete group", false, function() deleteGroup(build, group) end) + 8
 	end
-	-- Right-aligned; a shorter label when the long one would cover the buttons on the left.
-	local full = "PoB's full screen (skill sets, gem options)"
-	if cx + inner - ui.buttonWidth(full) < bx then
-		full = "PoB's full screen"
-	end
-	ui.button(clicks, math.max(bx, cx + inner - ui.buttonWidth(full)), y + 72, full, false, function()
+	-- A quiet text link at the top right: PoB's own screen is rarely needed.
+	local label = "Advanced (PoB) >"
+	local lw = theme.width(fontSize.small, "UI", label)
+	local lx, ly = cx + inner - lw, y + 22
+	local hovered = clicks:hovered(lx, ly - 2, lw, fontSize.small + 6)
+	theme.text(lx, ly, fontSize.small, "UI", hovered and colors.text or colors.faint, label)
+	clicks:add({ x = lx, y = ly - 2, w = lw, h = fontSize.small + 6 }, function()
 		state.classic = true
 		selectGroup(build, group)
 	end)
@@ -1390,7 +1425,9 @@ local function drawGemRow(build, group, index, x, y, w, worth)
 		changeGroup(build, group, function() gem.enabled = not enabled end)
 	end)
 	local name = gem.gemData and gem.gemData.name or gem.nameSpec or "?"
-	theme.text(x + 46, y + 4, fontSize.body, "UI BOLD", gemNameColor(gem), ui.fit(fontSize.body, "UI BOLD", name, right - x - 56))
+	local fitted = ui.fit(fontSize.body, "UI BOLD", name, right - x - 56)
+	theme.text(x + 46, y + 4, fontSize.body, "UI BOLD", gemNameColor(gem), fitted)
+	noteGemHover(gem, x + 46, y + 4, theme.width(fontSize.body, "UI BOLD", fitted), fontSize.body + 4)
 	local sx = x + 46
 	-- PoE2 supports have neither level nor quality.
 	if not isSupport(gem) then
@@ -1552,6 +1589,7 @@ function skills.draw(build, viewport)
 		return
 	end
 	clicks:reset()
+	state.gemHover = nil
 	SetDrawLayer(1, 0)
 	if state.classic then
 		drawBackBar(viewport)
@@ -1592,6 +1630,7 @@ function skills.draw(build, viewport)
 		end
 	end
 	ui.drawOverlay(clicks)
+	drawGemTooltip(build)
 	gemPicker.draw(viewport)
 	SetDrawLayer(5, 0)
 end

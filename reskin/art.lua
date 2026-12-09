@@ -105,7 +105,11 @@ function art.image(item)
 end
 
 -- A gem's art, by name (PoE1 names its supports' items "... Support").
+-- PoB renames these gems at load (Data/Uniques/Special/Generated.lua); the art keeps the base type.
+local GEM_RENAMES = { ["Summon Spectre"] = "Spectre: {0}", ["Tamed Companion"] = "Companion: {0}" }
+
 function art.gem(name)
+	name = GEM_RENAMES[name] or name
 	local path = name and (paths.bases[name] or paths.bases[name .. " Support"])
 	return path and imageFor(path)
 end
