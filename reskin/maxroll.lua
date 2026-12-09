@@ -51,7 +51,9 @@ end
 local function attributes(list)
 	local parts = { }
 	for _, pair in ipairs(list) do
-		table.insert(parts, pair[1] .. '="' .. escape(pair[2]) .. '"')
+		if pair[2] ~= nil then
+			table.insert(parts, pair[1] .. '="' .. escape(pair[2]) .. '"')
+		end
 	end
 	return table.concat(parts, " ")
 end
@@ -325,12 +327,41 @@ local function activeVariant(section)
 	return variants[(tonumber(section and section.active) or 0) + 1] or variants[1]
 end
 
+-- The planner's passive history is a log: node ids allocated in order, and respec steps
+-- ({ add = { ... }, remove = { ... } }) that refund some nodes and take others.
+local function allocatedNodes(history)
+	local allocated, order = { }, { }
+	local function add(nodeId)
+		local key = tostring(nodeId)
+		if allocated[key] == nil then
+			table.insert(order, key)
+		end
+		allocated[key] = true
+	end
+	for _, entry in ipairs(history or { }) do
+		if type(entry) == "table" then
+			for _, nodeId in ipairs(entry.remove or { }) do
+				allocated[tostring(nodeId)] = false
+			end
+			for _, nodeId in ipairs(entry.add or { }) do
+				add(nodeId)
+			end
+		else
+			add(entry)
+		end
+	end
+	local nodes = { }
+	for _, key in ipairs(order) do
+		if allocated[key] then
+			table.insert(nodes, key)
+		end
+	end
+	return nodes
+end
+
 local function specXml(profile, classInfo, treeVersion)
 	local passives = activeVariant(profile.passives) or { }
-	local nodes, lists = { }, { strNodes = { }, dexNodes = { }, intNodes = { } }
-	for _, nodeId in ipairs(passives.history or { }) do
-		table.insert(nodes, tostring(nodeId))
-	end
+	local nodes, lists = allocatedNodes(passives.history), { strNodes = { }, dexNodes = { }, intNodes = { } }
 	for nodeId, choice in pairs(passives.attributes or { }) do
 		local list = ATTRIBUTE_LISTS[tonumber(choice)]
 		if list then
@@ -366,18 +397,62 @@ local function itemSetXml(index, profile, usedItems)
 		.. table.concat(slots) .. "</ItemSet>"
 end
 
-local function skillSetXml(index, profile)
+-- The monster id PoB knows by Maxroll's name for it.
+-- ponytail: a name shared by several monsters (two "Powered Zealot") takes the first id in
+-- sorted order; Maxroll's planner gives only the name.
+local function minionIdByName(name)
+	local ids = { }
+	for id, minion in pairs(data.minions or { }) do
+		if minion.name == name then
+			table.insert(ids, id)
+		end
+	end
+	table.sort(ids)
+	return ids[1]
+end
+
+-- The skill step that goes with the passive variant shown (Late, Min-Max...), else the last one.
+local function skillStep(profile)
 	local steps = profile.skills and profile.skills.steps or { }
-	local step = steps[#steps] or { }
+	local variant = activeVariant(profile.passives)
+	for _, step in ipairs(steps) do
+		if variant and step.name == variant.name then
+			return step
+		end
+	end
+	return steps[#steps] or { }
+end
+
+-- A Spectre or Companion gem's chosen monster id, added to the build's list
+-- (`minions.Spectre` / `minions.BeastCompanion`) that PoB picks it from; nil for other gems.
+local MINION_LISTS = { SummonSpectrePlayer = "Spectre", SummonBeastPlayer = "BeastCompanion" }
+local MINION_PREFIXES = { Spectre = "Spectre: ", BeastCompanion = "Companion: " }
+
+local function chosenMinion(gem, gemData, minions)
+	local kind = gemData and gem.minion and MINION_LISTS[gemData.grantedEffectId]
+	local minionId = kind and minionIdByName(gem.minion)
+	if minionId and not minions.seen[minionId] then
+		minions.seen[minionId] = true
+		table.insert(minions[kind], minionId)
+	end
+	return minionId, kind
+end
+
+local function skillSetXml(index, profile, minions)
+	local step = skillStep(profile)
 	local groups = { }
 	for _, group in ipairs(step.skills or { }) do
 		local gems = { }
 		for _, gem in ipairs(group.gems or { }) do
 			local known = data.gemsByGameId and data.gemsByGameId[gem.id]
 			local gemData = known and select(2, next(known))
+			local minionId, kind = chosenMinion(gem, gemData, minions)
+			-- Named after the chosen monster, as PoB's own minion dropdown does.
+			local nameSpec = minionId and MINION_PREFIXES[kind] .. gem.minion or gemData and gemData.name or ""
 			table.insert(gems, "<Gem " .. attributes({
-				{ "gemId", gem.id }, { "nameSpec", gemData and gemData.name or "" },
+				{ "gemId", gem.id }, { "nameSpec", nameSpec },
 				{ "level", gem.level or 1 }, { "quality", gem.quality or 0 }, { "enabled", "true" },
+				{ "skillMinion", minionId }, { "skillMinionCalcs", minionId },
 			}) .. "/>")
 		end
 		if #gems > 0 then
@@ -430,17 +505,24 @@ function maxroll.buildXml(planner, plannerData, url)
 		end
 	end
 	local specs, itemSets, skillSets = { }, { }, { }
+	local minions = { Spectre = { }, BeastCompanion = { }, seen = { } }
 	for index, profile in ipairs(profiles) do
 		table.insert(specs, specXml(profile, classInfo, treeVersion))
 		table.insert(itemSets, itemSetXml(index, profile, usedItems))
-		table.insert(skillSets, skillSetXml(index, profile))
+		table.insert(skillSets, skillSetXml(index, profile, minions))
+	end
+	local minionXml = { }
+	for _, kind in ipairs({ "Spectre", "BeastCompanion" }) do
+		for _, minionId in ipairs(minions[kind]) do
+			table.insert(minionXml, "<" .. kind .. " " .. attributes({ { "id", minionId } }) .. "/>")
+		end
 	end
 	local xml = '<?xml version="1.0" encoding="UTF-8"?><PathOfBuilding2>'
 		.. "<Build " .. attributes({
 			{ "level", last.level or 100 }, { "className", classInfo.class.name },
 			{ "ascendClassName", classInfo.ascendClass.name }, { "targetVersion", "0_1" },
 			{ "mainSocketGroup", 1 }, { "viewMode", "TREE" },
-		}) .. "/>"
+		}) .. ">" .. table.concat(minionXml) .. "</Build>"
 		.. '<Tree activeSpec="' .. #specs .. '">' .. table.concat(specs) .. "</Tree>"
 		.. '<Items activeItemSet="' .. #itemSets .. '">' .. table.concat(itemXml) .. table.concat(itemSets) .. "</Items>"
 		.. '<Skills activeSkillSet="' .. #skillSets .. '">' .. table.concat(skillSets) .. "</Skills>"
