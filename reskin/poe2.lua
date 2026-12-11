@@ -18,12 +18,20 @@ poe2.WEAPON_SETS = {
 	{ label = "Weapon set II (off hand)", slotName = "Weapon 2 Swap" },
 }
 
--- "Weapon set I", "Weapon set II" or nil (both) for a group's slot. Other slots (from PoE1
+-- The active weapon set (1-3). PoB-PoE2 0.25+ stores it as a number; PoE1 and older PoE2
+-- only have the useSecondWeaponSet flag.
+function poe2.activeWeaponSet(itemSet)
+	return itemSet.weaponSet or (itemSet.useSecondWeaponSet and 2 or 1)
+end
+
+local SET_NUMERALS = { "I", "II", "III" }
+
+-- "Weapon set I", "Weapon set II"... or nil (both) for a group's slot. Other slots (from PoE1
 -- habits or old builds) don't tie a PoE2 skill to a weapon set.
 function poe2.weaponSetLabel(build, slotName)
 	local slot = slotName and build.itemsTab.slots[slotName]
 	if slot and slot.weaponSet then
-		return slot.weaponSet == 2 and "Weapon set II" or "Weapon set I"
+		return "Weapon set " .. (SET_NUMERALS[slot.weaponSet] or "I")
 	end
 end
 

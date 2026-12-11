@@ -12,6 +12,7 @@ local jewels = require("reskin.jewels")
 local focus = require("reskin.focus")
 local art = require("reskin.art")
 local runes = require("reskin.runes")
+local poe2 = require("reskin.poe2")
 local colors = theme.colors
 local fontSize = theme.fontSize
 
@@ -220,8 +221,7 @@ local function isVisible(itemsTab, slot)
 		return false
 	end
 	if slot.weaponSet then
-		local second = itemsTab.activeItemSet.useSecondWeaponSet
-		return slot.weaponSet == (second and 2 or 1)
+		return slot.weaponSet == poe2.activeWeaponSet(itemsTab.activeItemSet)
 	end
 	return slot:IsShown()
 end
@@ -548,11 +548,16 @@ local function drawDoll(itemsTab, groups, x, y, width, impacts)
 	local step = cell + DOLL_GAP
 	local left = x + math.floor((width - (DOLL_COLUMNS * step - DOLL_GAP)) / 2)
 	-- Weapon sets, as in the game: I / II above each weapon column.
-	local second = itemsTab.activeItemSet.useSecondWeaponSet == true
+	local activeSet = poe2.activeWeaponSet(itemsTab.activeItemSet)
+	local labels = { "I", "II" }
+	local third = itemsTab.controls.weaponSwap3
+	if third and third:IsShown() then
+		table.insert(labels, "III")
+	end
 	for _, column in ipairs({ 0, 6 }) do
-		local px = left + column * step + (2 * step - DOLL_GAP) / 2 - 38
-		for index, label in ipairs({ "I", "II" }) do
-			local active = (index == 2) == second
+		local px = left + column * step + (2 * step - DOLL_GAP) / 2 - 20 * #labels + 2
+		for index, label in ipairs(labels) do
+			local active = index == activeSet
 			local bx = px + (index - 1) * 40
 			ui.drawButton(bx, y, 36, 26, label, { active = active, hovered = hovered(bx, y, 36, 26) })
 			addButton({ x = bx, y = y, w = 36, h = 26 }, function()

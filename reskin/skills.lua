@@ -305,7 +305,7 @@ local function sectionsBySlot(build)
 		bySlot[key] = bySlot[key] or { }
 		table.insert(bySlot[key], { index = index, group = group })
 	end
-	local activeSet = itemsTab.activeItemSet.useSecondWeaponSet and 2 or 1
+	local activeSet = poe2.activeWeaponSet(itemsTab.activeItemSet)
 	local sections, swapSections = { }, { }
 	for _, slot in ipairs(itemsTab.orderedSlots) do
 		if bySlot[slot.slotName] then
