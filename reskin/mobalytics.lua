@@ -45,6 +45,15 @@ end
 
 local slugIndex
 
+-- PoB-PoE2 0.25+ keys data.itemBases by the game's base id and looks names up with
+-- data.getItemBase; older versions key it by name.
+local function baseByName(name)
+	if data.getItemBase then
+		return data.getItemBase(name)
+	end
+	return data.itemBases and data.itemBases[name]
+end
+
 local function indexes()
 	if slugIndex then
 		return slugIndex
@@ -56,7 +65,8 @@ local function indexes()
 			slugIndex.gems[slug] = slugIndex.gems[slug] or { id = gem.gameId or gemId, name = gem.name, support = gem.grantedEffect and gem.grantedEffect.support }
 		end
 	end
-	for name in pairs(data.itemBases or { }) do
+	for key, base in pairs(data.itemBases or { }) do
+		local name = base.name or key
 		slugIndex.bases[slugify(name)] = name
 	end
 	for _, name in pairs(names and names.bases or { }) do
@@ -148,14 +158,15 @@ local function itemText(entry)
 			table.insert(lines, line)
 		end
 	else
-		local baseName = data.itemBases and data.itemBases[item.name] and item.name
-		if not baseName then
+		local base = baseByName(item.name)
+		if not base then
 			return nil
 		end
+		local baseName = item.name
 		-- Mobalytics lists explicit mods only: the base's implicit comes from PoB's base data, at
 		-- the middle of its range.
 		local implicits = { }
-		for line in tostring(data.itemBases[baseName].implicit or ""):gmatch("[^\n]+") do
+		for line in tostring(base.implicit or ""):gmatch("[^\n]+") do
 			table.insert(implicits, maxroll.fillRanges(line, { }, { }))
 		end
 		lines = { "Rarity: RARE", "Guide " .. baseName, baseName, "Item Level: " .. (stat(item, "Item Level") or 100), "Implicits: " .. #implicits }
@@ -310,14 +321,30 @@ local function gemXml(slug, level)
 	}) .. "/>"
 end
 
-local function skillSetXml(index, variant, title)
+-- "shrapnel-trap" -> "Shrapnel Trap", to name a gem PoB doesn't know.
+local function slugTitle(slug)
+	return (tostring(slug):gsub("%-", " "):gsub("(%a)(%w*)", function(first, rest) return first:upper() .. rest end))
+end
+
+-- onUnknown(name) is called for each gem PoB doesn't know (new gems before PoB adds them).
+local function skillSetXml(index, variant, title, onUnknown)
 	local groups = { }
 	for _, group in ipairs(variant.skillGems and variant.skillGems.gems or { }) do
 		local gems = { }
+		local function add(slug, level)
+			local gem = gemXml(slug, level)
+			if gem then
+				table.insert(gems, gem)
+			elseif slug then
+				onUnknown(slugTitle(slug))
+			end
+		end
 		local active = group.activeSkill
-		table.insert(gems, active and gemXml(active.gemSlug, active.level) or nil)
+		if active then
+			add(active.gemSlug, active.level)
+		end
 		for _, support in ipairs(group.subSkills or { }) do
-			table.insert(gems, gemXml(support.gemSlug) or nil)
+			add(support.gemSlug)
 		end
 		if #gems > 0 then
 			table.insert(groups, '<Skill enabled="true" label="">' .. table.concat(gems) .. "</Skill>")
@@ -428,6 +455,12 @@ function mobalytics.buildXml(payload)
 	end
 	local titles, descriptions = variantTitles(doc)
 	local itemXml, nextId, skipped, skippedNames = { }, 1, { }, { }
+	local function skip(name)
+		if not skippedNames[name] then
+			skippedNames[name] = true
+			table.insert(skipped, name)
+		end
+	end
 	-- An item PoB can't read (its base unknown) is left out and counted; an empty slot isn't.
 	local function addItem(entry, toText)
 		-- Mobalytics keeps empty slots as entries without an item.
@@ -436,11 +469,7 @@ function mobalytics.buildXml(payload)
 		end
 		local text = toText(entry)
 		if not text then
-			local name = entry.commonItem and entry.commonItem.name or entry.jewelSlug or "?"
-			if not skippedNames[name] then
-				skippedNames[name] = true
-				table.insert(skipped, name)
-			end
+			skip(entry.commonItem and entry.commonItem.name or entry.jewelSlug or "?")
 			return nil
 		end
 		local id = nextId
@@ -475,7 +504,7 @@ function mobalytics.buildXml(payload)
 		-- live character).
 		table.insert(specs, specXml(variant, title, classOf(tree, { variant }) or classInfo, treeVersion, jewelItems))
 		table.insert(itemSets, "<ItemSet " .. attributes({ { "id", index }, { "title", title } }) .. ">" .. table.concat(slots) .. "</ItemSet>")
-		table.insert(skillSets, skillSetXml(index, variant, title))
+		table.insert(skillSets, skillSetXml(index, variant, title, skip))
 	end
 	local xml = '<?xml version="1.0" encoding="UTF-8"?><PathOfBuilding2>'
 		.. "<Build " .. attributes({

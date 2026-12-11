@@ -140,7 +140,9 @@ local function names(tree)
 	end
 	-- Item bases (how guides name the rares to look for: "Obliterator Bow"). One-word bases are
 	-- too often plain words ("Dagger"), except jewels ("Emerald").
-	for name, base in pairs(data.itemBases or { }) do
+	for key, base in pairs(data.itemBases or { }) do
+		-- PoB-PoE2 0.25+ keys bases by the game's id; the display name is base.name.
+		local name = base.name or key
 		if name:find(" ", 1, true) or base.type == "Jewel" then
 			add(name, BASE_COLOUR, "base", name)
 		end
