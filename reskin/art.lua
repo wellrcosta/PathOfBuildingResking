@@ -104,13 +104,58 @@ function art.image(item)
 	return path and imageFor(path)
 end
 
+-- Gems newer than the art table (a new league's), learned from imported guides: name -> art
+-- path, kept next to the cached images so the guide site isn't asked again.
+local learned
+
+local function learnedFile()
+	return cacheDir() .. "learned_gems.txt"
+end
+
+local function learnedGems()
+	if not learned then
+		learned = { }
+		local file = io.open(learnedFile(), "r")
+		if file then
+			for line in file:lines() do
+				local name, path = line:match("^(.-)\t(.+)$")
+				if name then
+					learned[name] = path
+				end
+			end
+			file:close()
+		end
+	end
+	return learned
+end
+
+-- Remembers the art of a gem the art table doesn't have; the image itself is downloaded from
+-- the usual source the first time the gem is drawn.
+function art.learnGem(name, path)
+	local known = name and learnedGems()[name]
+	if not name or not path or paths.bases[name] or known == path then
+		return
+	end
+	-- Sites show a blank gem until they have the art; it never replaces the real one.
+	if known and path:find("BlankGem", 1, true) then
+		return
+	end
+	learned[name] = path
+	MakeDir(cacheDir())
+	local file = io.open(learnedFile(), "a")
+	if file then
+		file:write(name, "\t", path, "\n")
+		file:close()
+	end
+end
+
 -- A gem's art, by name (PoE1 names its supports' items "... Support").
 -- PoB renames these gems at load (Data/Uniques/Special/Generated.lua); the art keeps the base type.
 local GEM_RENAMES = { ["Summon Spectre"] = "Spectre: {0}", ["Tamed Companion"] = "Companion: {0}" }
 
 function art.gem(name)
 	name = GEM_RENAMES[name] or name
-	local path = name and (paths.bases[name] or paths.bases[name .. " Support"])
+	local path = name and (paths.bases[name] or paths.bases[name .. " Support"] or learnedGems()[name])
 	return path and imageFor(path)
 end
 

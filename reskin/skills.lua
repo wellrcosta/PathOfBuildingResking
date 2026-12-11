@@ -135,6 +135,22 @@ local function isSupport(gem)
 	return effect and effect.support
 end
 
+-- A gem Path of Building doesn't have yet (a new game gem from a guide): PoB keeps it by
+-- name but never calculates it.
+local function isUnknown(gem)
+	return not effectOf(gem) and (gem.nameSpec or "") ~= ""
+end
+
+local function unknownNames(group)
+	local names = { }
+	for _, gem in ipairs(group.gemList) do
+		if isUnknown(gem) then
+			table.insert(names, gem.nameSpec)
+		end
+	end
+	return names
+end
+
 local function activeNames(group)
 	local names = { }
 	for _, gem in ipairs(group.gemList) do
@@ -189,7 +205,8 @@ local function groupTitle(build, group)
 	end
 	local names = activeNames(group)
 	if #names == 0 then
-		return "Empty group"
+		local unknown = unknownNames(group)
+		return #unknown > 0 and table.concat(unknown, ", ") or "Empty group"
 	end
 	local title = table.concat(names, ", ")
 	-- Spectres and companions already carry the monster's name ("Spectre: Powered Zealot").
@@ -578,12 +595,16 @@ end
 
 -- PoE2 rows, like the game's skill screen ---------------------------------------------------
 
+-- The gem a row is shown with: its first active gem, else the first gem PoB doesn't have.
 local function firstSkillGem(group)
+	local unknown
 	for _, gem in ipairs(group.gemList) do
 		if effectOf(gem) and not isSupport(gem) then
 			return gem
 		end
+		unknown = unknown or isUnknown(gem) and gem
 	end
+	return unknown or nil
 end
 
 -- Socket ring colour: the attribute the gem needs most (str red, dex green, int blue).
@@ -680,10 +701,10 @@ local function drawGemCircle(gem, x, y, size)
 end
 
 -- The supports as round sockets, "+n" when they don't all fit.
-local function drawSupports(group, x, y, right)
+local function drawSupports(group, x, y, right, shownGem)
 	local supports = { }
 	for _, gem in ipairs(group.gemList) do
-		if isSupport(gem) or not effectOf(gem) then
+		if gem ~= shownGem and (isSupport(gem) or not effectOf(gem)) then
 			table.insert(supports, gem)
 		end
 	end
@@ -727,11 +748,14 @@ local function drawSkillRow(build, entry, x, y, width)
 	local nameColor = group.enabled and colors.text or colors.faint
 	theme.text(nameX, y + 10, fontSize.heading, "UI BOLD", nameColor, ui.fit(fontSize.heading, "UI BOLD", groupTitle(build, group), right - nameX))
 	local level = gem and string.format("Level %d", gem.level or 0) or "no skill gem"
+	if gem and isUnknown(gem) then
+		level = "not in Path of Building yet"
+	end
 	if entry.index == build.mainSocketGroup then
 		level = level .. "  ·  main skill"
 	end
 	theme.text(nameX, y + 30, fontSize.small, "UI", colors.muted, level)
-	drawSupports(group, nameX, y + 54, x + width - 12)
+	drawSupports(group, nameX, y + 54, x + width - 12, gem)
 	clicks:add({ x = x, y = y, w = width, h = ROW_HEIGHT }, function()
 		selectGroup(build, group)
 	end)
@@ -1521,7 +1545,9 @@ local function numberRows(numbers)
 end
 
 local function numbersMessage(group, entry, rows)
-	if #activeNames(group) == 0 then
+	if #activeNames(group) == 0 and #unknownNames(group) > 0 then
+		return "Path of Building doesn't have " .. table.concat(unknownNames(group), ", ") .. " yet, so it can't calculate it."
+	elseif #activeNames(group) == 0 then
 		return "No skill gem in this group."
 	elseif not entry then
 		return "Measuring..."
@@ -1534,16 +1560,17 @@ local function drawNumbers(build, group, x, y, w, visibleTop)
 	local entry = damageEntry(build, group)
 	local isMain = groupIndex(build, group) == build.mainSocketGroup
 	local rows = entry and entry.numbers and numberRows(entry.numbers) or { }
-	local h = ui.CARD_HEADER + 22 + math.max(1, #rows) * NUMBER_ROW
+	local message = numbersMessage(group, entry, rows)
+	local messageHeight = message and ui.wrappedHeight(fontSize.body, "UI", message, w - 40) or 0
+	local h = ui.CARD_HEADER + 22 + math.max(NUMBER_ROW, #rows * NUMBER_ROW, messageHeight)
 	if y < visibleTop then
 		return y + h
 	end
 	ui.card(x, y, w, h)
 	ui.cardHeader(x, y, w, isMain and "Skill numbers" or "As main skill")
 	local cy = y + ui.CARD_HEADER + 12
-	local message = numbersMessage(group, entry, rows)
 	if message then
-		theme.text(x + 20, cy, fontSize.body, "UI", colors.faint, message)
+		ui.wrapped(x + 20, cy, fontSize.body, "UI", colors.faint, message, w - 40)
 	end
 	for _, row in ipairs(rows) do
 		theme.text(x + 20, cy, fontSize.body, "UI", colors.muted, row[1])

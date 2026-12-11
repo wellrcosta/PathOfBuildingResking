@@ -8,6 +8,7 @@
 
 local dkjson = require("dkjson")
 local maxroll = require("reskin.maxroll")
+local art = require("reskin.art")
 
 local mobalytics = { }
 
@@ -310,10 +311,40 @@ local function specXml(variant, title, classInfo, treeVersion, jewelItems)
 		}) .. "/></Overrides></Spec>"
 end
 
-local function gemXml(slug, level)
+-- "shrapnel-trap" -> "Shrapnel Trap", to name a gem PoB doesn't know.
+local SMALL_WORDS = { ["of"] = true, ["the"] = true, ["and"] = true }
+local function slugTitle(slug)
+	return (tostring(slug):gsub("%-", " "):gsub("(%a)(%w*)", function(first, rest)
+		local word = first .. rest
+		if word:match("^[ivx]+$") then
+			return word:upper()
+		end
+		return SMALL_WORDS[word] and word or first:upper() .. rest
+	end):gsub("^%l", string.upper))
+end
+
+-- The art path in a Mobalytics icon link (".../Art/2DItems/Gems/New/XSkillGem.webp"), the
+-- same path the app downloads art by.
+local function artPath(url)
+	return type(url) == "string" and url:match("/Art/2DItems/(.-)%.webp$") or nil
+end
+
+-- A gem PoB doesn't have yet (new in the game) is kept by name so the Skills tab can show it,
+-- uncalculated, with the art Mobalytics gives it. PoB doesn't look gems up by name later:
+-- re-import once PoB adds it. `entry` is Mobalytics' activeSkill or subSkill.
+local function gemXml(entry)
+	local slug = entry and entry.gemSlug
 	local gem = indexes().gems[slug or ""]
+	local level = entry and entry.level
 	if not gem then
-		return nil
+		if not slug then
+			return nil
+		end
+		local name = entry.name or slugTitle(slug)
+		art.learnGem(name, artPath(entry.gemIconURL or entry.iconURL))
+		return "<Gem " .. attributes({
+			{ "nameSpec", name }, { "level", level or 20 }, { "quality", 0 }, { "enabled", "true" },
+		}) .. "/>"
 	end
 	return "<Gem " .. attributes({
 		{ "gemId", gem.id }, { "nameSpec", gem.name }, { "level", level or (gem.support and 1 or 20) },
@@ -321,30 +352,14 @@ local function gemXml(slug, level)
 	}) .. "/>"
 end
 
--- "shrapnel-trap" -> "Shrapnel Trap", to name a gem PoB doesn't know.
-local function slugTitle(slug)
-	return (tostring(slug):gsub("%-", " "):gsub("(%a)(%w*)", function(first, rest) return first:upper() .. rest end))
-end
-
--- onUnknown(name) is called for each gem PoB doesn't know (new gems before PoB adds them).
-local function skillSetXml(index, variant, title, onUnknown)
+local function skillSetXml(index, variant, title)
 	local groups = { }
 	for _, group in ipairs(variant.skillGems and variant.skillGems.gems or { }) do
 		local gems = { }
-		local function add(slug, level)
-			local gem = gemXml(slug, level)
-			if gem then
-				table.insert(gems, gem)
-			elseif slug then
-				onUnknown(slugTitle(slug))
-			end
-		end
 		local active = group.activeSkill
-		if active then
-			add(active.gemSlug, active.level)
-		end
+		table.insert(gems, active and gemXml(active) or nil)
 		for _, support in ipairs(group.subSkills or { }) do
-			add(support.gemSlug)
+			table.insert(gems, gemXml(support) or nil)
 		end
 		if #gems > 0 then
 			table.insert(groups, '<Skill enabled="true" label="">' .. table.concat(gems) .. "</Skill>")
@@ -504,7 +519,7 @@ function mobalytics.buildXml(payload)
 		-- live character).
 		table.insert(specs, specXml(variant, title, classOf(tree, { variant }) or classInfo, treeVersion, jewelItems))
 		table.insert(itemSets, "<ItemSet " .. attributes({ { "id", index }, { "title", title } }) .. ">" .. table.concat(slots) .. "</ItemSet>")
-		table.insert(skillSets, skillSetXml(index, variant, title, skip))
+		table.insert(skillSets, skillSetXml(index, variant, title))
 	end
 	local xml = '<?xml version="1.0" encoding="UTF-8"?><PathOfBuilding2>'
 		.. "<Build " .. attributes({
